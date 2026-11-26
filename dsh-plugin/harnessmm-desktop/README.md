@@ -198,6 +198,17 @@ and error counters.
 dsh plugin --profile desktop add /path/to/dsh-plugin/harnessmm-desktop
 ```
 
+The run contains pnpm's `[WARN] ... peerDependencies` block. That warning is
+expected for every DSH plugin installed this way: the profile sets
+`autoInstallPeers: false`, and DSH resolves `@deepseek-ai/*` from its own
+installation, so the linked directory needs no local copies. Do not follow the
+suggestion to switch the dependency to `file:` — `dsh plugin` installs a
+`link:`, so edits here reload at the next profile recomposition, while `file:`
+snapshots the directory into the profile's virtual store. The pnpm output says
+nothing about the DSH side: after installing, confirm in **Plugins** (or with
+`plugin_manager` `list_plugins`) that the row is enabled and active. The saved
+dependency is an absolute `link:`, so reinstall after moving this checkout.
+
 A patch layer replaces a row's whole `config`; it never deep-merges. To change
 one knob, restate the full `config` block shown above.
 
@@ -208,7 +219,8 @@ one knob, restate the full `config` block shown above.
 | `lib/controller.mjs` | pure protocol: bank parsing, receipts, guards, admission, projection, dispatch check |
 | `lib/index.js` | host plugin: `systemPrompt` section, `llm/stream`, `tools/execute`, `tools/result`, receipts |
 | `cordis.patch.yml` | the bundle row over the profile root |
-| `locale/{en,zh}.json` | settings labels for the config fields |
+| `locale/{en,zh}.json` | Plugin Manager display metadata (`meta`) and settings labels for the config fields |
+| `icon.svg` | Plugin Manager row icon, exported as `./icon` |
 | `test/*.test.mjs` | protocol tests plus a fake-host test that drives `lib/index.js` |
 
 ## Receipts

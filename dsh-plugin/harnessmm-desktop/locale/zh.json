@@ -1,6 +1,8 @@
 {
-  "name": "HarnessMM",
-  "description": "在原生工具接口之上做受控决策复用：模型一次性写出一份 CHISEL 行动库，每个候选携带 receipt 本地 guard；当 guard 已被既有回执满足时，用一次经过认证的原生替换代替慢速推理回调。",
+  "meta": {
+    "title": "HarnessMM",
+    "description": "在原生工具接口之上做受控决策复用：模型一次性写出一份 CHISEL 行动库，每个候选携带 receipt 本地 guard；当 guard 已被既有回执满足时，用一次经过认证的原生替换代替慢速推理回调。"
+  },
   "config.policy.enabled": "启用受控决策复用。默认关闭：只有在注入 plan 段落、模型开始写行动库之后控制器才有收益。",
   "config.policy.maximum_candidates": "单份行动库的候选上限（1-16）。",
   "config.policy.maximum_fast_steps": "图耗尽前允许的替换步数上限，超限后必须重新回到慢 actor（1-16）。",
