@@ -200,6 +200,16 @@ export function decodeNativeReceipt(outcome: {
     .join("\n");
   try {
     const parsed = JSON.parse(text) as Partial<TerminalReceipt>;
+    if (outcome.isError === true) {
+      return {
+        return_code: null,
+        stdout: typeof parsed.stdout === "string" ? parsed.stdout : text,
+        stderr: typeof parsed.stderr === "string" ? parsed.stderr : text,
+        status: "FAILURE",
+        stdout_truncated: parsed.stdout_truncated === true,
+        stderr_truncated: parsed.stderr_truncated === true,
+      };
+    }
     if (
       typeof parsed.return_code === "number"
       && Number.isSafeInteger(parsed.return_code)

@@ -276,6 +276,14 @@ test('timed out and cancelled hosts remain distinguishable from ordinary failure
   });
   assert.equal(timedOut.execution_status, 'TIMEOUT');
   assert.equal(cancelled.execution_status, 'CANCELLED');
+  assert.equal(
+    localGuard({ guard: { exit_code: 0 }, required_receipt_fields: ['exit_code'] }, timedOut).eligible,
+    false,
+  );
+  assert.equal(
+    localGuard({ guard: { exit_code: 0 }, required_receipt_fields: ['exit_code'] }, cancelled).eligible,
+    false,
+  );
 });
 
 /* ----------------------------------------------------------------- guard */

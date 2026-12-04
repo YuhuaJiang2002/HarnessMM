@@ -88,6 +88,20 @@ test("an unreadable native receipt is never certified as exit zero", () => {
   assert.equal(receipt.status, "INVALID_RECEIPT");
 });
 
+test("a host-marked error cannot be overridden by a zero in its payload", () => {
+  const receipt = decodeNativeReceipt({
+    isError: true,
+    result: {
+      content: [{
+        type: "text",
+        text: JSON.stringify({ return_code: 0, stdout: "claim", stderr: null }),
+      }],
+    },
+  });
+  assert.equal(receipt.return_code, null);
+  assert.equal(receipt.status, "FAILURE");
+});
+
 test("a long native stream retains its actual tail and truncation metadata", async () => {
   const command = [
     "python -c",

@@ -187,3 +187,44 @@ def test_missing_success_usage_remains_unknown(monkeypatch):
     assert row["ok"] is True
     assert row["usage_status"] == "UNKNOWN"
     assert row["usage"]["total_tokens"] is None
+
+
+def test_model_identity_failure_retains_billable_known_usage(monkeypatch):
+    module = campaign()
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "model": "wrong-model",
+                    "choices": [{"message": {"content": "answer"}}],
+                    "usage": {
+                        "prompt_tokens": 10,
+                        "completion_tokens": 7,
+                        "total_tokens": 17,
+                    },
+                }
+            ).encode()
+
+    monkeypatch.setattr(module, "urlopen", lambda *args, **kwargs: Response())
+    row = module.request_one(
+        endpoint="http://127.0.0.1:1",
+        model_id="audit-model",
+        expected_model_id="audit-model",
+        prompt="public prompt",
+        item={"id": "audit-task", "question": "q", "context": "[DOC] evidence"},
+        variant="no_skill",
+        endpoint_slot=0,
+        seed=1,
+        max_tokens=8,
+        retries=0,
+    )
+    assert row["ok"] is False
+    assert row["usage_status"] == "KNOWN"
+    assert row["usage"]["total_tokens"] == 17

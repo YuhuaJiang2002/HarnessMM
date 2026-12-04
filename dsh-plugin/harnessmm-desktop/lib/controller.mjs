@@ -133,7 +133,7 @@ export function publicReceipt(input) {
     is_error: false,
     value: {
       tool: input.name,
-      ok: true,
+      ok: executionStatus === 'SUCCESS',
       exit_code: SHELL_TOOLS.has(input.name) ? exitCode : (canonical ? 0 : null),
       stdout,
       stderr,
@@ -156,6 +156,13 @@ export function localGuard(node, receipt) {
   }
   if (!object(receipt) || receipt.status !== 'PARSED' || !object(receipt.value)) {
     return { known: false, eligible: false, reason: 'missing_receipt' };
+  }
+  if (receipt.execution_status && receipt.execution_status !== 'SUCCESS') {
+    return {
+      known: true,
+      eligible: false,
+      reason: `execution_${String(receipt.execution_status).toLowerCase()}`,
+    };
   }
   if (receipt.is_error) return { known: true, eligible: false, reason: 'native_error' };
   const r = receipt.value;

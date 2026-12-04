@@ -989,6 +989,7 @@ def request_one(
     }
     attempts = []
     for attempt in range(retries + 1):
+        parsed_usage = None
         started = time.monotonic()
         request = Request(
             endpoint.rstrip("/") + "/chat/completions",
@@ -1000,12 +1001,12 @@ def request_one(
             with urlopen(request, timeout=300) as response:  # noqa: S310
                 raw = response.read().decode()
             value = json.loads(raw)
+            parsed_usage = _response_usage(value)
             response_model = value.get("model")
             if response_model != expected_model_id:
                 raise RuntimeError(f"unexpected response model identity: {response_model!r}")
             choice = value["choices"][0]
             content = str(choice["message"]["content"])
-            parsed_usage = _response_usage(value)
             attempts.append(
                 {
                     "attempt": attempt + 1,
@@ -1056,7 +1057,8 @@ def request_one(
                 (URLError, TimeoutError, OSError, json.JSONDecodeError),
             )
             detail = f"{type(error).__name__}: {error}"
-            parsed_usage = _response_usage({})
+            if parsed_usage is None:
+                parsed_usage = _response_usage({})
         attempts.append(
             {
                 "attempt": attempt + 1,
