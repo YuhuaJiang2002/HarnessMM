@@ -850,8 +850,8 @@ async function selectionReasoningEffort(llm, route, options) {
 async function oneSelectionAttempt(llm, route, messages, shape, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const chunks = [];
   try {
-    const chunks = [];
     for await (const chunk of llm.stream({
       provider: route.provider,
       model: route.model,
@@ -875,7 +875,11 @@ async function oneSelectionAttempt(llm, route, messages, shape, timeoutMs) {
     const label = [...text].find(character => LABELS.includes(character) || character === '?') ?? '?';
     return { label, probability: null, usage, raw: text.slice(0, 32), failure: null };
   } catch (error) {
-    return { label: '?', usage: null, failure: { code: 'THREW', message: String(error?.message ?? error) } };
+    return {
+      label: '?',
+      usage: usageAccounting(chunks),
+      failure: { code: 'THREW', message: String(error?.message ?? error) },
+    };
   } finally {
     clearTimeout(timer);
   }

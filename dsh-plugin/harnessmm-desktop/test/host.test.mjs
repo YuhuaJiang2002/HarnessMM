@@ -832,6 +832,26 @@ test('selector retries retain every metered attempt and always cap output', asyn
   assert.ok(requested.every(shape => shape.maxTokens === 512));
 });
 
+test('a selector stream that throws after usage retains that billable attempt', async () => {
+  const llm = {
+    stream: async function* request() {
+      yield { type: 'usage', usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } };
+      throw new Error('stream failed after usage');
+    },
+  };
+  const ctx = { get: service => (service === 'llm' ? llm : undefined) };
+  const result = await oneTokenSelection(
+    ctx,
+    { maxTokens: 512, timeoutMs: 1000 },
+    { objective: ['task'], candidates: [CAND] },
+    { provider: 'synthetic', model: 'selector' },
+  );
+  assert.equal(result.label, '?');
+  assert.equal(result.usage.totalTokens, 14);
+  assert.equal(result.usage.status, 'KNOWN');
+  assert.equal(result.attempts.every(attempt => attempt.usage.status === 'KNOWN'), true);
+});
+
 async function collect(iterable) {
   const chunks = [];
   for await (const chunk of iterable) chunks.push(chunk);

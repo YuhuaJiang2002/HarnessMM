@@ -745,7 +745,7 @@ def _checked_partition(
             or len(ids) != len(set(ids))
         ):
             raise RuntimeError(f"frozen partition IDs are invalid: {split}")
-        if int(record.get("count", -1)) != len(ids):
+        if type(record.get("count")) is not int or record["count"] != len(ids):
             raise RuntimeError(f"frozen partition count differs: {split}")
         if file_sha256(path) != record.get("ids_sha256"):
             raise RuntimeError(f"frozen partition bytes differ: {split}")
@@ -1295,7 +1295,11 @@ def _checked_materialization(
     if not isinstance(record, Mapping):
         raise RuntimeError(f"materialization lacks the frozen {split} split")
     partition = protocol["partition"]["splits"][split]
-    if int(record.get("count", -1)) != int(partition["count"]):
+    if (
+        type(record.get("count")) is not int
+        or type(partition.get("count")) is not int
+        or record["count"] != partition["count"]
+    ):
         raise RuntimeError(f"materialized {split} count differs from protocol")
     public_path = root / "public" / f"{split}.json"
     label_path = root / "sealed_labels" / f"{split}.json"
