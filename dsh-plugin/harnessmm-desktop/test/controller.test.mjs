@@ -10,12 +10,14 @@ import {
   BankContractError,
   bytes,
   decide,
+  deterministicAdmission,
   hashJson,
   localGuard,
   nativeCallId,
   parseBank,
   projectTurn,
   publicReceipt,
+  selectorCallUpperBound,
   violateDispatch,
 } from '../lib/controller.mjs';
 
@@ -246,6 +248,34 @@ test('publicReceipt refuses a background result and marks tool errors', () => {
   const failed = publicReceipt({ name: 'read', isError: true, text: 'ENOENT', canonical: undefined });
   assert.equal(failed.is_error, true);
   assert.equal(failed.value.ok, false);
+});
+
+test('an ambiguous shell host result is UNKNOWN unless the host explicitly says it succeeded', () => {
+  const ambiguous = publicReceipt({ name: 'bash', text: 'looks like output' });
+  assert.equal(ambiguous.status, 'UNKNOWN');
+  assert.equal(ambiguous.execution_status, 'UNKNOWN');
+  assert.equal(ambiguous.value, null);
+
+  const explicit = publicReceipt({ name: 'bash', isError: false, text: 'ok' });
+  assert.equal(explicit.status, 'PARSED');
+  assert.equal(explicit.execution_status, 'SUCCESS');
+});
+
+test('timed out and cancelled hosts remain distinguishable from ordinary failure', () => {
+  const timedOut = publicReceipt({
+    name: 'bash',
+    isError: false,
+    text: 'partial',
+    canonical: { kind: 'foreground', timedOut: true, exitCode: null },
+  });
+  const cancelled = publicReceipt({
+    name: 'bash',
+    isError: false,
+    text: 'partial',
+    canonical: { kind: 'foreground', aborted: true, exitCode: null },
+  });
+  assert.equal(timedOut.execution_status, 'TIMEOUT');
+  assert.equal(cancelled.execution_status, 'CANCELLED');
 });
 
 /* ----------------------------------------------------------------- guard */
@@ -535,20 +565,16 @@ function admittingTurn() {
   };
 }
 
-test('admission clamps the selector ceiling instead of trusting the author estimate', () => {
+test('admission charges the complete selector attempt bound instead of the author estimate', () => {
   const { projected, receipt } = admittingTurn();
-  // The author declared 8192, but a selector call is a fast call: its ceiling
-  // is the shipped FAST_CALL_UPPER_TOKENS, so 2048 tokens of slow work clears
-  // the paper threshold with room to spare (2048 - 512 = 1536 > 1024).
-  const decision = decide({ projected, receipt, slowTokens: 2048, deterministic: false, policy: POLICY });
+  const decision = decide({ projected, receipt, slowTokens: 100000, deterministic: false, policy: POLICY });
   assert.equal(decision.kind, 'select');
   assert.equal(decision.admission.eligible.length, 1);
-  assert.equal(decision.admission.eligible[0].fast_upper, 512);
-  assert.equal(decision.admission.eligible[0].estimated_net_saving, 1536);
-
-  // Without the clamp the declared 8192 would have vetoed the same step.
-  const unclamped = decide({ projected, receipt, slowTokens: 2048, deterministic: false, policy: { ...POLICY, admission_threshold_tokens: 1024 } });
-  assert.equal(unclamped.kind, 'select');
+  assert.ok(decision.admission.eligible[0].fast_upper > 512);
+  assert.equal(
+    decision.admission.eligible[0].estimated_net_saving,
+    100000 - decision.admission.eligible[0].fast_upper,
+  );
 });
 
 test('a raised admission threshold vetoes an otherwise admissible step', () => {
@@ -569,10 +595,7 @@ test('the paper threshold stays the default', () => {
   assert.equal(decision.kind, 'slow');
 });
 
-test('a multi-candidate step needs more than 1536 slow tokens at the paper threshold', () => {
-  // With the 512-token fast-call ceiling, `net = slowTokens - 512`, so the paper
-  // threshold of 1024 is only cleared above 1536 tokens. This is the boundary
-  // that made every real desktop step abstain before the ceiling was clamped.
+test('a multi-candidate step clears the threshold above its full retry bound', () => {
   const candidates = [
     { ...CANDIDATE_A, candidate_id: 'A', guard: { exit_code: 0 } },
     { ...CANDIDATE_A, candidate_id: 'B',
@@ -596,11 +619,74 @@ test('a multi-candidate step needs more than 1536 slow tokens at the paper thres
   assert.equal(projected.candidates.length, 2);
   const receipt = publicReceipt({ name: 'pwsh', isError: false, text: 'hi', canonical: { kind: 'foreground', exitCode: 0 } });
 
-  const justUnder = decide({ projected, receipt, slowTokens: 1536, deterministic: false, policy: POLICY });
+  const bound = selectorCallUpperBound({
+    payload: {
+      objective: projected.objective,
+      candidates,
+      receipt,
+      position: projected.position,
+      steps: projected.steps,
+    },
+    selector: { maxTokens: 512, attempts: 2 },
+  });
+  const justUnder = decide({ projected, receipt, slowTokens: bound + 1024, deterministic: false, policy: POLICY });
   assert.equal(justUnder.kind, 'slow');
   assert.equal(justUnder.admission.rejected[0].estimated_net_saving, 1024);
 
-  const justOver = decide({ projected, receipt, slowTokens: 1537, deterministic: false, policy: POLICY });
+  const justOver = decide({ projected, receipt, slowTokens: bound + 1025, deterministic: false, policy: POLICY });
   assert.equal(justOver.kind, 'select');
   assert.equal(justOver.admission.eligible.length, 2);
+});
+
+test('selector admission charges every serialized attempt, not a fixed output ceil', () => {
+  const candidates = ['A', 'B'].map(label => ({
+    candidate_id: label,
+    predecessor_id: 'root',
+    tool: 'pwsh',
+    arguments: { description: `Candidate ${label}`, command: 'x'.repeat(30000) },
+    guard: { exit_code: 0 },
+    required_receipt_fields: ['exit_code'],
+    expected_local_cost: { selector_upper_tokens: 8192 },
+    dependency_ids: [],
+  }));
+  const receipt = publicReceipt({
+    name: 'pwsh',
+    isError: false,
+    text: 'ok',
+    canonical: { kind: 'foreground', exitCode: 0 },
+  });
+  const selector = { maxTokens: 1024, attempts: 2 };
+  const bound = selectorCallUpperBound({
+    payload: { objective: ['public task'], candidates },
+    selector,
+  });
+  assert.ok(bound > 1024 * 2);
+  const result = deterministicAdmission({
+    candidates,
+    receipt,
+    done: new Set(['root']),
+    slowTokens: 2000,
+    deterministic: false,
+    selector,
+  });
+  assert.equal(result.eligible.length, 0);
+  assert.ok(result.rejected.every(item => item.reason === 'net_saving_threshold'));
+});
+
+test('changing or removing the output cap invalidates the selector bound', () => {
+  const payload = { objective: ['task'], candidates: [CANDIDATE_A] };
+  const bounded = selectorCallUpperBound({
+    payload,
+    selector: { maxTokens: 128, attempts: 2 },
+  });
+  const larger = selectorCallUpperBound({
+    payload,
+    selector: { maxTokens: 1024, attempts: 2 },
+  });
+  const removed = selectorCallUpperBound({
+    payload,
+    selector: { attempts: 2 },
+  });
+  assert.ok(larger > bounded);
+  assert.equal(removed, Number.POSITIVE_INFINITY);
 });

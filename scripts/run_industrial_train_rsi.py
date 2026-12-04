@@ -6,7 +6,13 @@ from __future__ import annotations
 import argparse
 from copy import deepcopy
 from datetime import datetime, timezone
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    try:
+        from scripts._fcntl_compat import fcntl
+    except ModuleNotFoundError:
+        from _fcntl_compat import fcntl
 import hashlib
 import importlib
 import json

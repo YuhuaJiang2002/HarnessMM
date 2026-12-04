@@ -25,9 +25,18 @@ const SECRET_NAME = /(?:key|password|secret|token|credential|passwd)/i;
 
 /** What a native terminal call produced. This is the only evidence guards read. */
 export interface TerminalReceipt {
-  return_code: number;
+  return_code: number | null;
   stdout: string;
   stderr: string | null;
+  status:
+    | "SUCCESS"
+    | "FAILURE"
+    | "UNKNOWN"
+    | "TIMEOUT"
+    | "CANCELLED"
+    | "INVALID_RECEIPT";
+  stdout_truncated: boolean;
+  stderr_truncated: boolean;
 }
 
 export interface TerminalRequest {
@@ -40,39 +49,34 @@ export interface TerminalRequest {
 export async function runTerminal(request: TerminalRequest, options: { cwd: string; signal?: AbortSignal; shell?: string }): Promise<TerminalReceipt> {
   const cwd = request.cwd ?? options.cwd;
   if (!existsSync(cwd)) {
-    return { return_code: 1, stdout: "", stderr: `working directory does not exist: ${cwd}` };
+    return {
+      return_code: 1,
+      stdout: "",
+      stderr: `working directory does not exist: ${cwd}`,
+      status: "FAILURE",
+      stdout_truncated: false,
+      stderr_truncated: false,
+    };
   }
-  const shell = options.shell ?? "/bin/bash";
-  const child = spawn(shell, ["-c", request.command], {
+  const shell = options.shell ?? process.env.HARNESSMM_TEST_SHELL ?? defaultShell();
+  const child = spawn(shell, shellArguments(shell, request.command), {
     cwd,
     env: scrubbedEnvironment(),
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32",
   });
 
-  const out: Buffer[] = [];
-  const err: Buffer[] = [];
-  let outBytes = 0;
-  let errBytes = 0;
-  let truncated = false;
-  const collect = (chunks: Buffer[], chunk: Buffer, used: number) => {
-    if (used >= MAX_STREAM_BYTES) {
-      truncated = true;
-      return used;
-    }
-    const room = MAX_STREAM_BYTES - used;
-    chunks.push(chunk.subarray(0, room));
-    if (chunk.length > room) truncated = true;
-    return used + Math.min(chunk.length, room);
-  };
+  const out: Capture = { chunks: [], bytes: 0, truncated: false };
+  const err: Capture = { chunks: [], bytes: 0, truncated: false };
   child.stdout?.on("data", (chunk: Buffer) => {
-    outBytes = collect(out, chunk, outBytes);
+    collect(out, chunk);
   });
   child.stderr?.on("data", (chunk: Buffer) => {
-    errBytes = collect(err, chunk, errBytes);
+    collect(err, chunk);
   });
 
   let timedOut = false;
+  let cancelled = false;
   const timeoutMs = (request.timeout_sec ?? DEFAULT_TIMEOUT_SEC) * 1000;
   const timer = timeoutMs > 0
     ? setTimeout(() => {
@@ -81,13 +85,14 @@ export async function runTerminal(request: TerminalRequest, options: { cwd: stri
       }, timeoutMs)
     : null;
   const onAbort = () => {
+    cancelled = true;
     if (child.pid) killTree(child.pid);
   };
   options.signal?.addEventListener("abort", onAbort, { once: true });
 
   const exitCode = await new Promise<number>(resolve => {
     child.on("error", error => {
-      err.push(Buffer.from(String(error)));
+      collect(err, Buffer.from(String(error)));
       resolve(127);
     });
     child.on("close", code => resolve(code ?? (timedOut ? 124 : 1)));
@@ -95,21 +100,73 @@ export async function runTerminal(request: TerminalRequest, options: { cwd: stri
   if (timer) clearTimeout(timer);
   options.signal?.removeEventListener("abort", onAbort);
 
-  const stdout = tail(Buffer.concat(out).toString("utf8")) + (truncated && outBytes >= MAX_STREAM_BYTES ? "\n[truncated]" : "");
-  const stderrText = Buffer.concat(err).toString("utf8");
+  const stdout = captureText(out);
+  const stderrText = captureText(err);
+  const status = timedOut
+    ? "TIMEOUT"
+    : cancelled
+      ? "CANCELLED"
+      : exitCode === 0
+        ? "SUCCESS"
+        : "FAILURE";
   return {
-    return_code: timedOut ? 124 : exitCode,
+    return_code: timedOut ? 124 : cancelled ? 130 : exitCode,
     stdout,
-    stderr: stderrText.length > 0 ? tail(stderrText) : null,
+    stderr: stderrText.length > 0 ? stderrText : null,
+    status,
+    stdout_truncated: out.truncated,
+    stderr_truncated: err.truncated,
   };
 }
 
-/** Keep the tail so a long log still ends with the line the guard greps for. */
-function tail(text: string): string {
-  return text.length > MAX_STREAM_BYTES ? text.slice(-MAX_STREAM_BYTES) : text;
+interface Capture {
+  chunks: Buffer[];
+  bytes: number;
+  truncated: boolean;
+}
+
+function collect(capture: Capture, chunk: Buffer): void {
+  capture.chunks.push(chunk);
+  capture.bytes += chunk.length;
+  let excess = capture.bytes - MAX_STREAM_BYTES;
+  while (excess > 0 && capture.chunks.length) {
+    capture.truncated = true;
+    const first = capture.chunks[0];
+    if (first.length <= excess) {
+      capture.chunks.shift();
+      capture.bytes -= first.length;
+      excess -= first.length;
+    } else {
+      capture.chunks[0] = first.subarray(excess);
+      capture.bytes -= excess;
+      excess = 0;
+    }
+  }
+}
+
+function captureText(capture: Capture): string {
+  const text = Buffer.concat(capture.chunks).toString("utf8");
+  return capture.truncated ? text.replace(/^\uFFFD/, "") : text;
+}
+
+function shellArguments(shell: string, command: string): string[] {
+  const name = shell.replace(/\\/g, "/").split("/").at(-1)?.toLowerCase() ?? "";
+  if (name === "powershell" || name === "powershell.exe" || name === "pwsh" || name === "pwsh.exe") {
+    return ["-NoProfile", "-Command", command];
+  }
+  if (name === "cmd" || name === "cmd.exe") return ["/d", "/s", "/c", command];
+  return ["-c", command];
 }
 
 function killTree(pid: number): void {
+  if (process.platform === "win32") {
+    const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    killer.unref();
+    return;
+  }
   try {
     process.kill(-pid, "SIGKILL");
   } catch {
@@ -121,9 +178,53 @@ function killTree(pid: number): void {
   }
 }
 
+function defaultShell(): string {
+  if (process.platform !== "win32") return "/bin/bash";
+  const gitBash = "C:\\Program Files\\Git\\usr\\bin\\bash.exe";
+  if (existsSync(gitBash)) return gitBash;
+  return process.env.ComSpec || "cmd.exe";
+}
+
 /** The exact receipt, unchanged: guards evaluate this, never a preview. */
 export function receiptText(receipt: TerminalReceipt): string {
   return JSON.stringify(receipt);
+}
+
+export function decodeNativeReceipt(outcome: {
+  isError?: boolean | null;
+  result?: { content?: Array<{ type?: string; text?: string }> };
+}): TerminalReceipt {
+  const text = (outcome.result?.content ?? [])
+    .filter((part): part is { type: "text"; text: string } => part.type === "text" && typeof part.text === "string")
+    .map(part => part.text)
+    .join("\n");
+  try {
+    const parsed = JSON.parse(text) as Partial<TerminalReceipt>;
+    if (
+      typeof parsed.return_code === "number"
+      && Number.isSafeInteger(parsed.return_code)
+      && typeof parsed.stdout === "string"
+    ) {
+      return {
+        return_code: parsed.return_code,
+        stdout: parsed.stdout,
+        stderr: typeof parsed.stderr === "string" ? parsed.stderr : null,
+        status: parsed.return_code === 0 ? "SUCCESS" : "FAILURE",
+        stdout_truncated: parsed.stdout_truncated === true,
+        stderr_truncated: parsed.stderr_truncated === true,
+      };
+    }
+  } catch {
+    /* preserve an unreadable receipt below */
+  }
+  return {
+    return_code: null,
+    stdout: text,
+    stderr: outcome.isError === true ? text : null,
+    status: "INVALID_RECEIPT",
+    stdout_truncated: false,
+    stderr_truncated: false,
+  };
 }
 
 /** The same receipt, shortened for the model so one dump cannot flood the context. */

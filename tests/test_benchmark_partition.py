@@ -77,3 +77,45 @@ def test_rounding_policy_cannot_be_changed_after_freeze():
         validate_partition(bad)
     with pytest.raises(ValueError, match='Unsupported'):
         build_partition(records(89), benchmark='synthetic', seed=1, rounding='chosen_after_scores')
+
+
+@pytest.mark.parametrize("mutation", [
+    "train_test_swap",
+    "test_member_replace",
+    "test_order",
+    "split_seed",
+    "benchmark",
+    "assignment",
+    "population_hash",
+])
+def test_validation_recomputes_formal_assignment_instead_of_trusting_manifest(mutation):
+    good = build_partition(records(30), benchmark='synthetic', seed=17)
+    bad = deepcopy(good)
+    if mutation == 'train_test_swap':
+        bad['splits']['train'][0], bad['splits']['test'][0] = (
+            bad['splits']['test'][0], bad['splits']['train'][0],
+        )
+    elif mutation == 'test_member_replace':
+        bad['splits']['test'][0] = bad['splits']['validation'][0]
+    elif mutation == 'test_order':
+        bad['splits']['test'].reverse()
+    elif mutation == 'split_seed':
+        bad['split_seed'] += 1
+    elif mutation == 'benchmark':
+        bad['benchmark'] = 'another-benchmark'
+    elif mutation == 'assignment':
+        split = bad['splits']['validation']
+        split.append(split.pop(0))
+    elif mutation == 'population_hash':
+        bad['population_sha256'] = '0' * 64
+    with pytest.raises(ValueError):
+        validate_partition(bad)
+
+
+def test_materialization_binds_record_hashes_not_only_member_ids():
+    source = records(30)
+    manifest = build_partition(source, benchmark='synthetic', seed=17)
+    tampered = deepcopy(source)
+    tampered[0]['payload_sha256'] = canonical_sha256({'tampered': True})
+    with pytest.raises(ValueError):
+        materialize_partition(tampered, manifest)

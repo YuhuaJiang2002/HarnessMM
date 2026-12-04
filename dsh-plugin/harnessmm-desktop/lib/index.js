@@ -101,7 +101,7 @@ export const Config = z.object({
     // A reasoning model spends tokens on hidden thinking before it can emit the
     // single label, so the paper's one-token budget starves the answer. Keep a
     // comfortable ceiling and rely on the selector prompt to emit one character.
-    maxTokens: live(z.number().default(1024)),
+    maxTokens: live(z.number().default(512)),
     timeoutMs: live(z.number().default(20000)),
   }).default({}),
   shellTools: live(z.array(z.string()).default([])),
@@ -552,6 +552,10 @@ function boundaryStreamInner({ ctx, options, next, sessionId, policy, selectorCo
       slowTokens: turn.slowTokens ?? 0,
       deterministic,
       policy,
+      selectorConfig: {
+        maxTokens: clampInt(field(selectorConfig, 'maxTokens', 512), 1, 4096),
+        attempts: 2,
+      },
     });
     record({
       type: 'decision',
@@ -763,12 +767,12 @@ function selectorRoute(ctx, selectorConfig, options) {
  * cap still gets a chance to answer, and the terminal failure of the last attempt
  * is reported to the receipt.
  */
-async function oneTokenSelection(ctx, selectorConfig, payload, options) {
+export async function oneTokenSelection(ctx, selectorConfig, payload, options) {
   const route = selectorRoute(ctx, selectorConfig, options);
   if (!route) return { label: '?', usage: null, failure: { code: 'NO_ROUTE' } };
   const llm = ctx.get('llm');
   if (!llm || typeof llm.stream !== 'function') return { label: '?', usage: null, failure: { code: 'NO_LLM' } };
-  const maxTokens = clampInt(field(selectorConfig, 'maxTokens', 1024), 1, 4096);
+  const maxTokens = clampInt(field(selectorConfig, 'maxTokens', 512), 1, 4096);
   const timeoutMs = clampInt(field(selectorConfig, 'timeoutMs', 20000), 1000, 120000);
   const messages = [
     { role: 'system', content: [{ type: 'text', text: SELECTOR_SYSTEM_TEXT }] },
@@ -777,13 +781,40 @@ async function oneTokenSelection(ctx, selectorConfig, payload, options) {
   const reasoningEffort = await selectionReasoningEffort(llm, route, options);
   const base = reasoningEffort ? { reasoningEffort } : {};
   let last = { label: '?', usage: null, failure: { code: 'NO_ATTEMPT' } };
-  for (const shape of [{ maxTokens, ...base }, { ...base }]) {
+  const attempts = [];
+  for (const shape of [{ maxTokens, ...base }, { maxTokens }]) {
     last = await oneSelectionAttempt(llm, route, messages, shape, timeoutMs);
+    attempts.push({ ...last, request: shape });
     // A completed answer — including a genuine `?` — ends the ladder. Only a
     // failed call is retried in the more conservative shape.
-    if (!last.failure) return last;
+    if (!last.failure) break;
   }
-  return last;
+  return {
+    ...last,
+    attempts,
+    usage: aggregateSelectorUsage(attempts),
+  };
+}
+
+function aggregateSelectorUsage(attempts) {
+  const statuses = attempts.map(attempt => attempt.usage?.status ?? 'UNKNOWN');
+  const status = statuses.includes('INVALID')
+    ? 'INVALID'
+    : statuses.includes('UNKNOWN')
+      ? 'UNKNOWN'
+      : 'KNOWN';
+  const fields = ['inputTokens', 'outputTokens', 'totalTokens'];
+  const knownSubtotal = Object.fromEntries(fields.map(fieldName => [
+    fieldName,
+    attempts.reduce((total, attempt) => (
+      Number.isSafeInteger(attempt.usage?.[fieldName])
+        ? total + attempt.usage[fieldName]
+        : total
+    ), 0),
+  ]));
+  return status === 'KNOWN'
+    ? { ...knownSubtotal, status }
+    : { inputTokens: null, outputTokens: null, totalTokens: null, status, knownSubtotal };
 }
 
 /**
@@ -830,7 +861,7 @@ async function oneSelectionAttempt(llm, route, messages, shape, timeoutMs) {
     })) {
       chunks.push(chunk);
     }
-    const usage = usageObject(chunks);
+    const usage = usageAccounting(chunks);
     const terminal = chunks.findLast(chunk => chunk.type === 'finish');
     const kind = terminal?.reason?.kind;
     if (terminal && (kind === 'error' || kind === 'aborted')) {
@@ -911,14 +942,28 @@ function messageOf(chunks) {
 }
 
 function usageOf(chunks) {
-  const usage = usageObject(chunks);
-  return usage.totalTokens;
+  const usage = usageAccounting(chunks);
+  return usage.status === 'KNOWN' ? usage.totalTokens : null;
 }
 
-function usageObject(chunks) {
-  let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-  for (const chunk of chunks) if (chunk.type === 'usage' && chunk.usage) usage = chunk.usage;
-  return usage;
+function usageAccounting(chunks) {
+  const events = chunks.filter(chunk => chunk.type === 'usage' && chunk.usage);
+  if (!events.length) {
+    return { inputTokens: null, outputTokens: null, totalTokens: null, status: 'UNKNOWN' };
+  }
+  const usage = events.at(-1).usage;
+  if (
+    !Number.isSafeInteger(usage.inputTokens)
+    || !Number.isSafeInteger(usage.outputTokens)
+    || !Number.isSafeInteger(usage.totalTokens)
+    || usage.inputTokens < 0
+    || usage.outputTokens < 0
+    || usage.totalTokens < 0
+    || usage.totalTokens !== usage.inputTokens + usage.outputTokens
+  ) {
+    return { inputTokens: null, outputTokens: null, totalTokens: null, status: 'INVALID' };
+  }
+  return { ...usage, status: 'KNOWN' };
 }
 
 function callOf(payload) {

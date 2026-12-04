@@ -13,7 +13,13 @@ import os
 from pathlib import Path
 import platform
 import re
-import resource
+try:
+    import resource
+except ImportError:  # pragma: no cover - Windows
+    try:
+        from scripts._resource_compat import resource
+    except ModuleNotFoundError:
+        from _resource_compat import resource
 import shutil
 import socket
 import subprocess

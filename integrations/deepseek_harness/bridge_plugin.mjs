@@ -50,7 +50,9 @@ function secretFromFile(path) {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const info = fstatSync(fd);
-    if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077)) {
+    const ownerMatches = typeof process.getuid !== 'function' || info.uid === process.getuid();
+    const modeIsPrivate = process.platform === 'win32' || (info.mode & 0o077) === 0;
+    if (!info.isFile() || !ownerMatches || !modeIsPrivate) {
       throw new Error('Bridge credential must be an owner-only regular file');
     }
     const value = readFileSync(fd, 'utf8').trim();

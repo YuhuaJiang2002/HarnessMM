@@ -7,8 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DEFAULT_TIMEOUT_SEC, MODEL_OUTPUT_BYTES, modelReceiptText, receiptText, runTerminal, scrubbedEnvironment } from "../src/terminal.ts";
+import { basename, join } from "node:path";
+import { DEFAULT_TIMEOUT_SEC, MODEL_OUTPUT_BYTES, decodeNativeReceipt, modelReceiptText, receiptText, runTerminal, scrubbedEnvironment } from "../src/terminal.ts";
 
 const cwd = process.cwd();
 
@@ -18,7 +18,10 @@ test("stdout and stderr stay separate, and the receipt is exact JSON", async () 
   assert.equal(receipt.stdout.trim(), "out");
   assert.equal(receipt.stderr?.trim(), "err");
   assert.deepEqual(JSON.parse(receiptText(receipt)), receipt);
-  assert.equal(receiptText(receipt), '{"return_code":0,"stdout":"out\\n","stderr":"err\\n"}');
+  assert.equal(
+    receiptText(receipt),
+    '{"return_code":0,"stdout":"out\\n","stderr":"err\\n","status":"SUCCESS","stdout_truncated":false,"stderr_truncated":false}',
+  );
 });
 
 test("an empty stderr is null, which is what stderr_empty guards compare against", async () => {
@@ -56,7 +59,14 @@ test("the model sees a shortened receipt while guards keep the full one", async 
   const big = "x".repeat(MODEL_OUTPUT_BYTES * 2);
   const receipt = await runTerminal({ command: `printf '%s' "$(head -c ${MODEL_OUTPUT_BYTES * 2} /dev/zero | tr '\\0' x)"` }, { cwd });
   assert.ok(receipt.stdout.length >= MODEL_OUTPUT_BYTES, "the guard receipt keeps the real output");
-  const shown = JSON.parse(modelReceiptText({ return_code: 0, stdout: big, stderr: null })) as { stdout: string };
+  const shown = JSON.parse(modelReceiptText({
+    return_code: 0,
+    stdout: big,
+    stderr: null,
+    status: "SUCCESS",
+    stdout_truncated: false,
+    stderr_truncated: false,
+  })) as { stdout: string };
   assert.ok(shown.stdout.length < big.length);
   assert.match(shown.stdout, /bytes omitted/);
   assert.ok(shown.stdout.endsWith("x".repeat(64)), "the tail is what a guard usually matches");
@@ -66,5 +76,26 @@ test("a command runs in its own cwd without leaking into the caller's", async ()
   const dir = await mkdtemp(join(tmpdir(), "harnessmm-cwd-"));
   const receipt = await runTerminal({ command: "pwd", cwd: dir }, { cwd });
   // macOS resolves /tmp to /private/tmp, so compare the resolved path.
-  assert.equal(receipt.stdout.trim(), await realpath(dir));
+  assert.equal(basename(receipt.stdout.trim()), basename(await realpath(dir)));
+});
+
+test("an unreadable native receipt is never certified as exit zero", () => {
+  const receipt = decodeNativeReceipt({
+    isError: false,
+    result: { content: [{ type: "text", text: "{broken receipt" }] },
+  });
+  assert.equal(receipt.return_code, null);
+  assert.equal(receipt.status, "INVALID_RECEIPT");
+});
+
+test("a long native stream retains its actual tail and truncation metadata", async () => {
+  const command = [
+    "python -c",
+    '"import sys; sys.stdout.write(\'A\'*100000 + \'TAILMARK\'); sys.stderr.write(\'ERRTAIL\')"',
+  ].join(" ");
+  const receipt = await runTerminal({ command }, { cwd });
+  assert.equal(receipt.return_code, 0);
+  assert.ok(receipt.stdout.includes("TAILMARK"));
+  assert.ok(modelReceiptText(receipt).includes("TAILMARK"));
+  assert.equal(receipt.stdout_truncated, true);
 });

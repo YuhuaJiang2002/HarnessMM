@@ -137,7 +137,7 @@ export class SubstitutionController {
       this.record({ kind: "sar/defer", bank_sha256: bank.sha256, reason: "public_state_too_large", bytes: byteUpper(bounded), limit: this.policy.maximum_public_bytes });
       return { kind: "slow", reason: "public_state_too_large" };
     }
-    const fullSAR = this.policy.version === 6;
+    const fullSAR = [6, 8, 10].includes(this.policy.version);
     const priorsPath = this.policy.version === 8 || this.policy.version === 10;
     const admission: AdmissionResultKind = priorsPath
       ? admit(state, this.priors, this.episodeId, fullSAR)

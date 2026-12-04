@@ -30,7 +30,13 @@ import asyncio
 from contextlib import asynccontextmanager
 from copy import deepcopy
 import csv
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    try:
+        from scripts._fcntl_compat import fcntl
+    except ModuleNotFoundError:
+        from _fcntl_compat import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.metadata

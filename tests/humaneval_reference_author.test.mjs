@@ -13,8 +13,8 @@ const usage={type:'usage',usage:{totalTokens:10000}};
 test('reference adapter modules match the archived source digests',()=>{
   const manifest=JSON.parse(readFileSync(new URL('SOURCE_MANIFEST.json',directory)));
   for(const file of manifest.files) {
-    const bytes=readFileSync(new URL(file.path,directory));
-    assert.equal(createHash('sha256').update(bytes).digest('hex'),file.sha256,file.path);
+    const bytes=readFileSync(new URL(file.path,directory),'utf8').replace(/\r\n/g,'\n').replace(/\r/g,'\n');
+    assert.equal(createHash('sha256').update(bytes,'utf8').digest('hex'),file.sha256,file.path);
   }
 });
 

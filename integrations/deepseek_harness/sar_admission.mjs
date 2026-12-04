@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {ExecutableSubdag, localGuard} from './sar_v2.mjs';
+import {ExecutableSubdag, localGuard, receiptForPredecessor} from './sar_v2.mjs';
 const hash = x => createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const byteUpper = x => Buffer.byteLength(typeof x === 'string' ? x : JSON.stringify(x));
 export const SELECTOR_SYSTEM = 'Select an eligible literal continuation ID A-H or ?. Return exactly one character. Never invent or change any action arguments.';
@@ -18,23 +18,32 @@ export function actionType(node) {
 }
 
 export function compactState(context, candidates, episodeId) {
-  const immediate = context.state.public_results.at(-1);
-  return {task: episodeId, receipt_hash: hash(immediate),
+  return {
+    task: episodeId,
     candidates:candidates.map(c=>({id:c.label,action:{tool:c.tool,arguments:c.arguments},guard:c.node.guard,
-      public_guard_result:localGuard(c.node, immediate).eligible})),
+      predecessor_id:c.node.predecessor_id,
+      receipt_hash:hash(receiptForPredecessor(c.node, context.state.public_results)),
+      public_guard_result:localGuard(
+        c.node,
+        receiptForPredecessor(c.node, context.state.public_results),
+      ).eligible})),
     schema:{terminal:['command','cwd','timeout_sec']}};
 }
 
 export function admit(context, priors, episodeId, fullSAR=true) {
-  const receipt = context.state.public_results.at(-1);
   const done = new Set(['root',...context.state.public_results.map(r=>r.call_id.split('_').at(-1))]);
   const eligible = [], rejected = [];
-  const local = context.state.candidates.filter(c=>localGuard(c.node, receipt).eligible);
+  const local = context.state.candidates.filter(c=>localGuard(
+    c.node,
+    receiptForPredecessor(c.node, context.state.public_results),
+  ).eligible);
   const state = compactState(context, local, episodeId);
   // UTF-8 byte count is a conservative serialization estimate, not measured usage.
   const fastUpper = byteUpper(SELECTOR_SYSTEM) + byteUpper(state) + 1 + 128;
   for (const c of context.state.candidates) {
-    const node = c.node, check = localGuard(node, receipt), type = actionType(node);
+    const node = c.node;
+    const receipt = receiptForPredecessor(node, context.state.public_results);
+    const check = localGuard(node, receipt), type = actionType(node);
     const prior = priors?.categories?.[type];
     const resolved = node.args_resolved === true && node.requires_new_reasoning === false
       && node.depends_only_on_public_receipt === true && node.native_action_is_literal === true;

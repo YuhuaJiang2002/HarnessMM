@@ -11,7 +11,13 @@ from __future__ import annotations
 import argparse
 from copy import deepcopy
 from datetime import datetime, timezone
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    try:
+        from scripts._fcntl_compat import fcntl
+    except ModuleNotFoundError:
+        from _fcntl_compat import fcntl
 import hashlib
 import importlib.metadata
 import json
@@ -23,6 +29,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import PurePosixPath
 import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,11 +95,12 @@ def capacity(root):
 
 def validate_output_root(root, harness):
     prefix = (
-        Path("/opt/phiagent/work/codex-chisel/20260929-v1/gaia2")
-        if harness == "codex" else DEEPSEEK.parent
+        PurePosixPath("/opt/phiagent/work/codex-chisel/20260929-v1/gaia2")
+        if harness == "codex" else PurePosixPath(DEEPSEEK.parent.as_posix())
     )
-    if (not root.is_absolute() or ".." in root.parts or root == prefix
-            or not root.is_relative_to(prefix)):
+    frozen_root = PurePosixPath(root.as_posix())
+    if (not frozen_root.is_absolute() or ".." in frozen_root.parts or frozen_root == prefix
+            or not frozen_root.is_relative_to(prefix)):
         raise ValueError("Run directory must satisfy the original native adapter's output-root contract")
     if any(path.is_symlink() for path in (root, *root.parents)):
         raise ValueError("New runs cannot use symlinked output roots")

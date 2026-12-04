@@ -49,6 +49,14 @@ def test_remote_identity_rejects_local_paths(remote):
         provenance.repository_from_remote(remote)
 
 
+def test_four_method_manifest_closes_direct_and_fallback_imports():
+    from scripts import run_chisel_four_method_test
+
+    frozen = set(run_chisel_four_method_test.source_names())
+    assert "harnessmm/_compat.py" in frozen
+    assert "scripts/_resource_compat.py" in frozen
+
+
 def test_both_runners_capture_their_own_checkout(checkout, tmp_path, monkeypatch):
     monkeypatch.setattr(quality, "ROOT", checkout)
     monkeypatch.setattr(searchqa, "ROOT", checkout)
@@ -61,7 +69,30 @@ def test_both_runners_capture_their_own_checkout(checkout, tmp_path, monkeypatch
     assert state["tracked_status_sha256"] == hashlib.sha256(b"").hexdigest()
 
     (checkout / "source.py").write_text("# changed fixture\n")
-    assert searchqa._git_state()["tracked_status_sha256"] != state["tracked_status_sha256"]
+    changed = searchqa._git_state()
+    assert changed["tracked_status_sha256"] != state["tracked_status_sha256"]
+    assert changed["tracked_entries"] == [
+        {"status": "M", "path": "source.py"}
+    ]
+    assert changed["full_diff_sha256"] != state["full_diff_sha256"]
+    assert changed["untracked_files"] == []
+    assert changed["source_tree_sha256"] != state["source_tree_sha256"]
+
+
+def test_source_receipt_binds_untracked_file_content(checkout, monkeypatch):
+    monkeypatch.setattr(searchqa, "ROOT", checkout)
+    clean = searchqa._git_state()
+    (checkout / "untracked.py").write_text("print('bound')\n", encoding="utf-8")
+    changed = searchqa._git_state()
+    assert clean["source_tree_sha256"] != changed["source_tree_sha256"]
+    untracked_bytes = (checkout / "untracked.py").read_bytes()
+    assert changed["untracked_files"] == [
+        {
+            "path": "untracked.py",
+            "sha256": hashlib.sha256(untracked_bytes).hexdigest(),
+            "bytes": len(untracked_bytes),
+        }
+    ]
 
 
 def test_detached_checkout_and_fork_keep_actual_identity(checkout, monkeypatch):
