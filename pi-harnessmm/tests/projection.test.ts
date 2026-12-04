@@ -73,3 +73,51 @@ test("a projected turn still parses to no bank, so nothing re-executes", () => {
   const { messages } = compactMessages([authoring]);
   assert.equal(parseBank(toAuthoringMessage(messages[0] as never), policy, [tool]), null);
 });
+
+test("a v8 bank authored in reasoning is removed from the slow context", () => {
+  const v8: Policy = { ...policy, version: 8 };
+  const node = {
+    candidate_id: "A",
+    predecessor_id: "root",
+    tool: "terminal",
+    arguments: { command: "make" },
+    guard: { return_code: 0 },
+    required_receipt_fields: ["return_code"],
+    expected_local_cost: { selector_upper_tokens: 8192 },
+    dependency_ids: [],
+    args_resolved: true,
+    requires_new_reasoning: false,
+    depends_only_on_public_receipt: true,
+    native_action_is_literal: true,
+  };
+  const reasoningBank = {
+    role: "assistant",
+    content: [
+      { type: "thinking", thinking: `plan ahead <CHISEL_PLAN>${JSON.stringify({ candidates: [node] })}</CHISEL_PLAN> then act` },
+      { type: "toolCall", id: "call-9", name: "terminal", arguments: { command: "printf ROOT" } },
+    ],
+  };
+  // v8 accepts this bank, so the projection must actually remove it.
+  assert.ok(parseBank(toAuthoringMessage(reasoningBank as never), v8, [tool]));
+  const { messages, replacements } = compactMessages([reasoningBank], 8);
+  assert.equal(replacements, 1);
+  const thinking = (messages[0].content as any[]).find(part => part.type === "thinking");
+  assert.match(thinking.thinking, /plan ahead/);
+  assert.match(thinking.thinking, /then act/);
+  assert.doesNotMatch(thinking.thinking, /CHISEL_PLAN/);
+  assert.equal(parseBank(toAuthoringMessage(messages[0] as never), v8, [tool]), null);
+  assert.equal(projectionBinding(reasoningBank, messages[0]).nativeActionsPreserved, true);
+});
+
+test("v6 leaves reasoning untouched because it never reads a bank there", () => {
+  const reasoningBank = {
+    role: "assistant",
+    content: [
+      { type: "thinking", thinking: 'note <CHISEL_PLAN>{"candidates":[]}</CHISEL_PLAN> keeps' },
+      { type: "toolCall", id: "call-10", name: "terminal", arguments: { command: "printf ROOT" } },
+    ],
+  };
+  const { messages, replacements } = compactMessages([reasoningBank], 6);
+  assert.equal(replacements, 0);
+  assert.equal(messages[0], reasoningBank);
+});

@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from copy import deepcopy
-import fcntl
+from harnessmm import platform_compat as fcntl
 import json
 import os
 from pathlib import Path

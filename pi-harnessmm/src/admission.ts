@@ -131,7 +131,35 @@ export function compactState(state: any, candidates: AdmissionCandidate[], episo
 export interface TrainPriors {
   phase: string;
   source_sha256?: string;
+  content_sha256?: string;
   categories: Record<string, { phase: string; median_tokens: number }>;
+}
+
+const SHA256 = /^[0-9a-f]{64}$/;
+
+/**
+ * A priors object is admissible only when it names a real TRAIN source and,
+ * when supplied, its content digest matches the rest of the object. The digest
+ * is a self-consistency check; binding the source file itself is the loader's
+ * responsibility (`HARNESSMM_TRAIN_PRIORS_FILE`).
+ */
+export function priorsProblem(priors: TrainPriors | null): string | null {
+  if (!priors || priors.phase !== "train") return "train_phase_missing";
+  if (typeof priors.source_sha256 !== "string" || !SHA256.test(priors.source_sha256)) {
+    return "invalid_train_source_sha256";
+  }
+  if (priors.content_sha256 !== undefined) {
+    if (typeof priors.content_sha256 !== "string" || !SHA256.test(priors.content_sha256)) {
+      return "invalid_train_content_sha256";
+    }
+    const expected = hash({
+      phase: priors.phase,
+      source_sha256: priors.source_sha256,
+      categories: priors.categories,
+    });
+    if (priors.content_sha256 !== expected) return "train_content_sha256_mismatch";
+  }
+  return null;
 }
 
 /**
@@ -148,6 +176,7 @@ export function admit(state: any, priors: TrainPriors | null, episodeId: string,
   const selectorState = compactState(state, locallyValid, episodeId);
   // UTF-8 byte count is a conservative serialization estimate, not measured usage.
   const fastUpper = byteUpper(SELECTOR_SYSTEM) + byteUpper(selectorState) + 1 + 128;
+  const priorsIssue = priors ? priorsProblem(priors) : null;
   for (const candidate of state.candidates as AdmissionCandidate[]) {
     const node = candidate.node;
     const check = localGuard(node, receipt);
@@ -170,11 +199,13 @@ export function admit(state: any, priors: TrainPriors | null, episodeId: string,
               ? "native_error"
               : (node.dependency_ids ?? []).some((id: string) => !done.has(id))
                 ? "dependency_missing"
-                : !prior || prior.phase !== "train" || !Number.isSafeInteger(prior.median_tokens) || prior.median_tokens <= 0
-                  ? "missing_train_estimate"
-                  : fullSAR && fastUpper * 4 > prior.median_tokens
-                    ? "fast_cost_above_quarter_of_slow"
-                    : null;
+                : priorsIssue
+                  ? priorsIssue
+                  : !prior || prior.phase !== "train" || !Number.isSafeInteger(prior.median_tokens) || prior.median_tokens <= 0
+                    ? "missing_train_estimate"
+                    : fullSAR && fastUpper * 4 > prior.median_tokens
+                      ? "fast_cost_above_quarter_of_slow"
+                      : null;
     const decision = {
       candidate,
       reason,

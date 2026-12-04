@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run unchanged upstream metrics on three pilot outputs, on a named server."""
 import argparse
-import fcntl
+from harnessmm import platform_compat as fcntl
 import hashlib
 import json
 import os

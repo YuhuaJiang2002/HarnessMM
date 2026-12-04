@@ -393,7 +393,7 @@ def prepare(args):
 
 
 def transition(args):
-    import fcntl
+    from harnessmm import platform_compat as fcntl
 
     base = args.root.resolve().parent
     previous = args.prior_study.resolve()

@@ -516,7 +516,7 @@ test('Config accepts the shipped defaults and rejects out-of-range policy number
   assert.equal(resolve(resolved.policy.maximum_candidates), 16);
   assert.equal(resolve(resolved.policy.maximum_fast_steps), 8);
   assert.equal(resolve(resolved.policy.maximum_public_bytes), 65536);
-  assert.equal(resolve(resolved.selector.maxTokens), 1024);
+  assert.equal(resolve(resolved.selector.maxTokens), 512);
 
   const switchedOn = Config({ policy: { enabled: true, maximum_candidates: 4 } });
   assert.equal(resolve(switchedOn.policy.enabled), true);
@@ -761,7 +761,7 @@ test('the selector reuses the boundary route and inherits its reasoning level', 
   assert.equal(asked[0].provider, 'qwen-token-plan-cn', 'the selector rides the boundary route');
   assert.equal(asked[0].model, 'deepseek-v4.1-flash');
   assert.equal(asked[0].reasoningEffort, 'max', 'a thinking-only route must receive a reasoning control');
-  assert.equal(asked[0].maxTokens, 1024);
+  assert.equal(asked[0].maxTokens, 512);
   assert.equal(asked[0].messages[0].role, 'system');
 
   const call = issued.find(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call').block;

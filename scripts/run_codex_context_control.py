@@ -9,7 +9,7 @@ reused. A smaller active-context trigger never terminates an experiment.
 from __future__ import annotations
 
 import argparse
-import fcntl
+from harnessmm import platform_compat as fcntl
 import json
 import os
 from pathlib import Path

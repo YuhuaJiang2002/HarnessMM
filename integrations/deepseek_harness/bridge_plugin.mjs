@@ -50,7 +50,10 @@ function secretFromFile(path) {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const info = fstatSync(fd);
-    if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077)) {
+    // POSIX ownership/mode checks do not exist on Windows; there the ACL is the
+    // access control and fstat reports synthetic values.
+    const owner = typeof process.getuid === 'function' ? process.getuid() : null;
+    if (!info.isFile() || (owner !== null && (info.uid !== owner || (info.mode & 0o077)))) {
       throw new Error('Bridge credential must be an owner-only regular file');
     }
     const value = readFileSync(fd, 'utf8').trim();

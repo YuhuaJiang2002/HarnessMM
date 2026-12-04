@@ -410,7 +410,7 @@ def eligible_refinements(result: dict, config: dict) -> list[str]:
 
 def run_campaign(campaign: Path, config_path: Path = ROOT / CONFIG) -> None:
     import ctypes
-    import fcntl
+    from harnessmm import platform_compat as fcntl
 
     config = read_json(config_path)
     require_remote(config)

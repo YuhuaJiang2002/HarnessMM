@@ -99,9 +99,64 @@ test("the priors path fails closed without frozen TRAIN medians", () => {
   assert.equal(noPriors.rejected[0].reason, "missing_train_estimate", "without frozen TRAIN medians nothing is admitted");
   assert.equal(noPriors.rejected[0].type, "edit_or_build");
 
-  const priors = { phase: "train", categories: { edit_or_build: { phase: "train", median_tokens: 40000 } } };
+  const priors = { phase: "train", source_sha256: "a".repeat(64), categories: { edit_or_build: { phase: "train", median_tokens: 40000 } } };
   const withPriors = admit(state(b.candidates as any), priors as never, "episode");
   assert.equal(withPriors.eligible.length, 1);
+});
+
+test("TRAIN priors without a valid source or content digest fail closed", () => {
+  const v8: Policy = { ...policy, version: 8 };
+  const b = parseBank({
+    role: "assistant",
+    content: [
+      { type: "text", text: `<CHISEL_PLAN>${JSON.stringify({ candidates: [node("A", { args_resolved: true, requires_new_reasoning: false, depends_only_on_public_receipt: true, native_action_is_literal: true })] })}</CHISEL_PLAN>` },
+      { type: "tool-call", id: "root-call", name: "terminal", arguments: '{"command":"printf ROOT"}' },
+    ],
+  }, v8, [tool])!;
+  const forged = {
+    phase: "train",
+    source_sha256: "forged",
+    categories: { edit_or_build: { phase: "train", median_tokens: 999999 } },
+  };
+  const rejected = admit(state(b.candidates as any), forged as never, "episode");
+  assert.equal(rejected.eligible.length, 0);
+  assert.equal(rejected.rejected[0].reason, "invalid_train_source_sha256");
+
+  const mismatched = {
+    phase: "train",
+    source_sha256: "a".repeat(64),
+    content_sha256: "b".repeat(64),
+    categories: { edit_or_build: { phase: "train", median_tokens: 999999 } },
+  };
+  const badContent = admit(state(b.candidates as any), mismatched as never, "episode");
+  assert.equal(badContent.eligible.length, 0);
+  assert.equal(badContent.rejected[0].reason, "train_content_sha256_mismatch");
+});
+
+test("the v8 controller enforces the quarter-of-slow gate", async () => {
+  const v8: Policy = { ...policy, version: 8 };
+  const b = parseBank({
+    role: "assistant",
+    content: [
+      { type: "text", text: `<CHISEL_PLAN>${JSON.stringify({ candidates: [node("A", { args_resolved: true, requires_new_reasoning: false, depends_only_on_public_receipt: true, native_action_is_literal: true })] })}</CHISEL_PLAN>` },
+      { type: "tool-call", id: "root-call", name: "terminal", arguments: '{"command":"printf ROOT"}' },
+    ],
+  }, v8, [tool])!;
+  const priors = {
+    phase: "train",
+    source_sha256: "a".repeat(64),
+    categories: { edit_or_build: { phase: "train", median_tokens: 1 } },
+  };
+  const controller = new SubstitutionController({
+    policy: v8,
+    priors: priors as never,
+    record: () => {},
+    select: async () => ({ label: "A" }),
+  });
+  controller.ownSlowCall("author", 4000);
+  controller.beginBoundary("author");
+  const decision = await controller.decide(b, state(b.candidates as any));
+  assert.equal(decision.kind, "slow", "a median of 1 token cannot justify the fast path");
 });
 
 test("high-risk commands are never categorised, so they cannot be admitted", () => {
@@ -214,4 +269,30 @@ test("an unreadable guard defers with the upstream reason name", async () => {
   assert.equal(decision.kind, "slow");
   const defer = events.find(event => event.kind === "sar/defer");
   assert.equal(defer.reason, "guard_unknown");
+});
+
+test("an unreadable native observation is never certified", async () => {
+  const b = bank([node("A")]);
+  const events: any[] = [];
+  const controller = new SubstitutionController({ policy, record: event => events.push(event) });
+  controller.slowTokens = 40000;
+  controller.ownSlowCall("boundary-0");
+  controller.noteBank(b, "boundary-0");
+  controller.beginBoundary("boundary-0", "root-call");
+  const decision = await controller.decide(b, state(b.candidates as any));
+  assert.equal(decision.kind, "commit");
+  if (decision.kind !== "commit") return;
+  controller.observeTool({
+    call_id: decision.call.id,
+    name: "terminal",
+    arguments: { command: "printf A" },
+    result: {
+      observation: JSON.stringify({ status: "UNKNOWN", return_code: -1, stdout: "broken", stderr: null }),
+    },
+  });
+  assert.equal(events.filter(event => event.kind === "sar/substitution-certificate").length, 0);
+  assert.equal(
+    events.find(event => event.kind === "sar/uncertified-execution")?.reason,
+    "unreadable_native_receipt",
+  );
 });

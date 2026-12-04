@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import {
   BankContractError,
+  FAST_CALL_UPPER_TOKENS,
   bytes,
   decide,
   hashJson,
@@ -535,20 +536,17 @@ function admittingTurn() {
   };
 }
 
-test('admission clamps the selector ceiling instead of trusting the author estimate', () => {
+test('admission charges the full selector payload instead of a fixed 512', () => {
   const { projected, receipt } = admittingTurn();
-  // The author declared 8192, but a selector call is a fast call: its ceiling
-  // is the shipped FAST_CALL_UPPER_TOKENS, so 2048 tokens of slow work clears
-  // the paper threshold with room to spare (2048 - 512 = 1536 > 1024).
+  // The author declared 8192, but the controller must charge the actual
+  // selector request: prompt bytes plus the bounded output cap, twice because
+  // the failure path may retry once.
   const decision = decide({ projected, receipt, slowTokens: 2048, deterministic: false, policy: POLICY });
-  assert.equal(decision.kind, 'select');
-  assert.equal(decision.admission.eligible.length, 1);
-  assert.equal(decision.admission.eligible[0].fast_upper, 512);
-  assert.equal(decision.admission.eligible[0].estimated_net_saving, 1536);
-
-  // Without the clamp the declared 8192 would have vetoed the same step.
-  const unclamped = decide({ projected, receipt, slowTokens: 2048, deterministic: false, policy: { ...POLICY, admission_threshold_tokens: 1024 } });
-  assert.equal(unclamped.kind, 'select');
+  const charge = decision.admission.selector_charge;
+  assert.ok(charge > FAST_CALL_UPPER_TOKENS);
+  assert.equal(decision.kind, 'slow');
+  assert.equal(decision.admission.rejected[0].fast_upper, charge);
+  assert.equal(decision.admission.rejected[0].reason, 'net_saving_threshold');
 });
 
 test('a raised admission threshold vetoes an otherwise admissible step', () => {
@@ -569,10 +567,8 @@ test('the paper threshold stays the default', () => {
   assert.equal(decision.kind, 'slow');
 });
 
-test('a multi-candidate step needs more than 1536 slow tokens at the paper threshold', () => {
-  // With the 512-token fast-call ceiling, `net = slowTokens - 512`, so the paper
-  // threshold of 1024 is only cleared above 1536 tokens. This is the boundary
-  // that made every real desktop step abstain before the ceiling was clamped.
+test('a multi-candidate step needs more than its full selector charge plus the paper threshold', () => {
+  // The admission charge is the full selector request, not a fixed 512.
   const candidates = [
     { ...CANDIDATE_A, candidate_id: 'A', guard: { exit_code: 0 } },
     { ...CANDIDATE_A, candidate_id: 'B',
@@ -595,12 +591,14 @@ test('a multi-candidate step needs more than 1536 slow tokens at the paper thres
   const projected = projectTurn(messages, TOOLS, POLICY);
   assert.equal(projected.candidates.length, 2);
   const receipt = publicReceipt({ name: 'pwsh', isError: false, text: 'hi', canonical: { kind: 'foreground', exitCode: 0 } });
+  const charge = decide({ projected, receipt, slowTokens: 0, deterministic: false, policy: POLICY })
+    .admission.selector_charge;
 
-  const justUnder = decide({ projected, receipt, slowTokens: 1536, deterministic: false, policy: POLICY });
+  const justUnder = decide({ projected, receipt, slowTokens: charge + 1024, deterministic: false, policy: POLICY });
   assert.equal(justUnder.kind, 'slow');
   assert.equal(justUnder.admission.rejected[0].estimated_net_saving, 1024);
 
-  const justOver = decide({ projected, receipt, slowTokens: 1537, deterministic: false, policy: POLICY });
+  const justOver = decide({ projected, receipt, slowTokens: charge + 1025, deterministic: false, policy: POLICY });
   assert.equal(justOver.kind, 'select');
   assert.equal(justOver.admission.eligible.length, 2);
 });

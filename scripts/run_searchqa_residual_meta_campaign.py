@@ -182,7 +182,10 @@ def verify_self_hash(value: Mapping[str, Any], *, label: str) -> None:
 
 
 def truncate_context(
-    context: str, max_chars: int = 6000, *, include_truncation_marker: bool = True,
+    context: str,
+    max_chars: int = 6000,
+    *,
+    include_truncation_marker: bool = True,
 ) -> str:
     if len(context) <= max_chars:
         return context
@@ -194,17 +197,20 @@ def truncate_context(
             break
         result = candidate
     marker = "\n...[truncated]" if include_truncation_marker else ""
-    return result or context[:max_chars] + marker
+    body = result or context[:max_chars]
+    # Every truncated branch carries the marker, including a non-empty prefix of
+    # whole documents: the view changed, so the reader must be able to tell.
+    return body + marker
 
 
 def build_user(item: Mapping[str, Any]) -> str:
-    return (
-        f"## Context\n{truncate_context(str(item['context']))}\n\n## Question\n{item['question']}"
-    )
+    return f"## Context\n{truncate_context(str(item['context']))}\n\n## Question\n{item['question']}"
 
 
 def task_features(
-    item: Mapping[str, Any], *, named_feature: str = "capitalized",
+    item: Mapping[str, Any],
+    *,
+    named_feature: str = "capitalized",
 ) -> dict[str, Any]:
     replacement = named_feature_field(named_feature)
     question = str(item["question"])
@@ -214,7 +220,9 @@ def task_features(
     lowered_context = {token.casefold() for token in context_tokens}
     content_tokens = content_terms(question_tokens)
     coverage = (
-        len(content_tokens & lowered_context) / len(content_tokens) if content_tokens else 0.0
+        len(content_tokens & lowered_context) / len(content_tokens)
+        if content_tokens
+        else 0.0
     )
     features = {
         "context_token_count": len(context_tokens),
@@ -223,14 +231,17 @@ def task_features(
         "question_context_coverage": coverage,
         "question_has_quoted_span": any(character in question for character in "\"'"),
         "question_has_relation_cue": bool(RELATION_CUES.search(question)),
-        "question_named_token_count": sum(token[:1].isupper() for token in question_tokens[1:]),
+        "question_named_token_count": sum(
+            token[:1].isupper() for token in question_tokens[1:]
+        ),
         "question_token_count": len(question_tokens),
     }
     if named_feature != "capitalized":
         del features["question_named_token_count"]
         if replacement is not None:
             source_context = truncate_context(
-                str(item["context"]), include_truncation_marker=False,
+                str(item["context"]),
+                include_truncation_marker=False,
             )
             anchors = grounded_anchors(question, source_context)
             features[replacement] = (
@@ -517,7 +528,9 @@ def freeze(args: argparse.Namespace) -> int:
         "residual_router": {
             "candidate_variants": {
                 variant: operation.value
-                for variant, operation in sorted(selected_router_spec["candidates"].items())
+                for variant, operation in sorted(
+                    selected_router_spec["candidates"].items()
+                )
             },
             "static_incumbent": args.static_incumbent,
             "static_default_operation": selected_router_spec["default_operation"].value,
@@ -538,7 +551,9 @@ def freeze(args: argparse.Namespace) -> int:
             "safety_gate": {
                 "minimum_training_tasks": 8_000,
                 "minimum_calibration_tasks": (
-                    split_sizes["calibration"] if args.full_policy_calibration_evidence else 100
+                    split_sizes["calibration"]
+                    if args.full_policy_calibration_evidence
+                    else 100
                 ),
                 "minimum_effective_sample_size": (
                     float(split_sizes["calibration"])
@@ -573,11 +588,95 @@ def freeze(args: argparse.Namespace) -> int:
     (output / "status.txt").write_text("FROZEN\n", encoding="utf-8")
     print(
         json.dumps(
-            {"experiment_dir": str(output), "protocol_sha256": protocol["canonical_sha256"]},
+            {
+                "experiment_dir": str(output),
+                "protocol_sha256": protocol["canonical_sha256"],
+            },
             sort_keys=True,
         )
     )
     return 0
+
+
+def _verify_frozen_partitions(root: Path, protocol: Mapping[str, Any]) -> None:
+    partition = protocol.get("partition")
+    splits = partition.get("splits") if isinstance(partition, Mapping) else None
+    if not isinstance(splits, Mapping) or not splits:
+        raise RuntimeError("protocol carries no frozen partition splits")
+    seen: set[str] = set()
+    for split, record in splits.items():
+        if not isinstance(split, str) or not isinstance(record, Mapping):
+            raise RuntimeError("frozen partition record is malformed")
+        path = root / "partitions" / f"{split}-ids.json"
+        if not path.is_file():
+            raise RuntimeError(f"frozen partition file is missing for {split}")
+        ids = read_json(path)
+        if (
+            not isinstance(ids, list)
+            or any(not isinstance(task_id, str) or not task_id for task_id in ids)
+            or len(ids) != len(set(ids))
+        ):
+            raise RuntimeError(f"frozen partition IDs are malformed for {split}")
+        if record.get("count") != len(ids):
+            raise RuntimeError(f"frozen partition count differs for {split}")
+        if record.get("ids_sha256") != file_sha256(path):
+            raise RuntimeError(f"frozen partition file differs for {split}")
+        if record.get("canonical_id_sha256") != canonical_hash(ids):
+            raise RuntimeError(f"frozen partition members differ for {split}")
+        overlap = seen.intersection(ids)
+        if overlap:
+            raise RuntimeError(f"frozen partitions overlap: {split}")
+        seen.update(ids)
+
+
+def _verify_materialized_split(
+    root: Path,
+    protocol: Mapping[str, Any],
+    split: str,
+) -> dict[str, Any]:
+    """Bind a split's public tasks and sealed labels to the frozen partition."""
+    path = root / "materialization.json"
+    if not path.is_file():
+        raise RuntimeError("task materialization is missing")
+    materialization = read_json(path)
+    if not isinstance(materialization, Mapping):
+        raise RuntimeError("materialization must be an object")
+    verify_self_hash(materialization, label="materialization")
+    if materialization.get("protocol_sha256") != protocol["canonical_sha256"]:
+        raise RuntimeError("materialization differs from the frozen protocol")
+    splits = materialization.get("splits")
+    record = splits.get(split) if isinstance(splits, Mapping) else None
+    if not isinstance(record, Mapping):
+        raise RuntimeError(f"materialization lacks {split}")
+    partition_path = root / "partitions" / f"{split}-ids.json"
+    ids = read_json(partition_path)
+    for key, artifact in (
+        ("public_sha256", root / "public" / f"{split}.json"),
+        ("sealed_labels_sha256", root / "sealed_labels" / f"{split}.json"),
+    ):
+        if not artifact.is_file() or record.get(key) != file_sha256(artifact):
+            raise RuntimeError(
+                f"materialized {split} {key} differs from its frozen digest"
+            )
+    if record.get("count") != len(ids):
+        raise RuntimeError(
+            f"materialized {split} count differs from the frozen partition"
+        )
+    public = read_json(root / "public" / f"{split}.json")
+    labels = read_json(root / "sealed_labels" / f"{split}.json")
+    if not isinstance(public, list) or [str(row.get("id")) for row in public] != list(
+        ids
+    ):
+        raise RuntimeError(
+            f"materialized {split} tasks differ from the frozen partition"
+        )
+    if not isinstance(labels, list) or [str(row.get("id")) for row in labels] != list(
+        ids
+    ):
+        raise RuntimeError(
+            f"materialized {split} labels differ from the frozen partition"
+        )
+    return dict(materialization)
 
 
 def load_protocol(root: Path) -> dict[str, Any]:
@@ -587,9 +686,14 @@ def load_protocol(root: Path) -> dict[str, Any]:
     verify_self_hash(value, label="protocol")
     if value.get("schema_version") != PROTOCOL_SCHEMA:
         raise RuntimeError("unsupported protocol schema")
-    if file_sha256(Path(__file__).resolve()) != value["execution"]["runner_sha256"]:
+    execution = value.get("execution")
+    if not isinstance(execution, Mapping) or "runner_sha256" not in execution:
+        raise RuntimeError("protocol is missing the frozen runner digest")
+    if file_sha256(Path(__file__).resolve()) != execution["runner_sha256"]:
         raise RuntimeError("runner differs from frozen source SHA-256")
-    expected_provenance = value["execution"]["provenance_source_sha256"]
+    expected_provenance = execution.get("provenance_source_sha256")
+    if not isinstance(expected_provenance, str):
+        raise RuntimeError("protocol is missing the frozen provenance helper digest")
     for path in (
         Path(source_provenance.__file__).resolve(),
         root / "source_snapshot" / "harnessmm" / "source_provenance.py",
@@ -599,6 +703,7 @@ def load_protocol(root: Path) -> dict[str, Any]:
     for variant, record in value["response_matrix"]["prompts"].items():
         if file_sha256(root / "prompts" / f"{variant}.system.txt") != record["sha256"]:
             raise RuntimeError(f"frozen prompt differs for {variant}")
+    _verify_frozen_partitions(root, value)
     return dict(value)
 
 
@@ -658,7 +763,10 @@ def materialize(args: argparse.Namespace) -> int:
         )
         write_json(
             label_path,
-            [{"id": task_id, "answers": selected[task_id]["answers"]} for task_id in ids],
+            [
+                {"id": task_id, "answers": selected[task_id]["answers"]}
+                for task_id in ids
+            ],
             new=True,
         )
         split_records[split] = {
@@ -729,14 +837,18 @@ def service_preflight(root: Path, protocol: Mapping[str, Any], split: str) -> No
     for endpoint in endpoints:
         index = int(endpoint["physical_gpu_index"])
         if index not in by_index or by_index[index]["uuid"] != endpoint["gpu_uuid"]:
-            raise RuntimeError("live physical GPU identity differs from service manifest")
+            raise RuntimeError(
+                "live physical GPU identity differs from service manifest"
+            )
         try:
             os.kill(int(endpoint["supervisor_pid"]), 0)
             os.kill(int(endpoint["server_pid"]), 0)
         except ProcessLookupError as error:
             raise RuntimeError("frozen model-service process is absent") from error
         models = get_json(endpoint["base_url"].rstrip("/") + "/models", timeout=20)
-        model_ids = {row.get("id") for row in models.get("data", []) if isinstance(row, Mapping)}
+        model_ids = {
+            row.get("id") for row in models.get("data", []) if isinstance(row, Mapping)
+        }
         if service["request_model_id"] not in model_ids:
             raise RuntimeError("live endpoint lacks frozen model ID")
         checks.append(
@@ -759,6 +871,64 @@ def service_preflight(root: Path, protocol: Mapping[str, Any], split: str) -> No
     value["canonical_sha256"] = canonical_hash(value)
     path = root / "runtime" / split / f"gpu-preflight-{int(time.time())}.json"
     write_json(path, value, new=True)
+
+
+USAGE_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens")
+
+
+def parse_usage(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Parse one response's usage without promoting absent fields to zero.
+
+    `usage_status` is "known" only when all three counters are present, non-negative
+    integers and internally consistent. Anything else stays explicit so a failed or
+    truncated response can never be summed as a free call.
+    """
+    unknown = {key: None for key in USAGE_FIELDS}
+    usage = value.get("usage")
+    if not isinstance(usage, Mapping):
+        return {**unknown, "usage_status": "unknown"}
+    parsed: dict[str, int | None] = {}
+    present = 0
+    for key in USAGE_FIELDS:
+        raw = usage.get(key)
+        if raw is None:
+            parsed[key] = None
+            continue
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            return {**unknown, "usage_status": "invalid"}
+        parsed[key] = raw
+        present += 1
+    if present and present < len(USAGE_FIELDS):
+        return {**parsed, "usage_status": "partial"}
+    if not present:
+        return {**unknown, "usage_status": "unknown"}
+    assert parsed["prompt_tokens"] is not None
+    assert parsed["completion_tokens"] is not None
+    assert parsed["total_tokens"] is not None
+    if parsed["total_tokens"] != parsed["prompt_tokens"] + parsed["completion_tokens"]:
+        return {**parsed, "usage_status": "inconsistent"}
+    return {**parsed, "usage_status": "known"}
+
+
+def exact_usage(row: Mapping[str, Any]) -> dict[str, int] | None:
+    """The counters of one recorded call, or None when they are not exact.
+
+    Legacy rows recorded before `usage_status` existed are accepted when all three
+    counters are non-negative integers, which is what the old writer always emitted.
+    """
+    usage = row.get("usage")
+    if not isinstance(usage, Mapping):
+        return None
+    status = row.get("usage_status", "legacy")
+    if status not in {"known", "legacy"}:
+        return None
+    counters = {}
+    for key in USAGE_FIELDS:
+        value = usage.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        counters[key] = value
+    return counters
 
 
 def request_one(
@@ -800,15 +970,19 @@ def request_one(
             value = json.loads(raw)
             response_model = value.get("model")
             if response_model != expected_model_id:
-                raise RuntimeError(f"unexpected response model identity: {response_model!r}")
+                raise RuntimeError(
+                    f"unexpected response model identity: {response_model!r}"
+                )
             choice = value["choices"][0]
             content = str(choice["message"]["content"])
-            usage = value.get("usage") or {}
+            usage = parse_usage(value)
             attempts.append(
                 {
                     "attempt": attempt + 1,
                     "ok": True,
                     "elapsed_seconds": time.monotonic() - started,
+                    "usage_status": usage["usage_status"],
+                    "usage": {key: usage[key] for key in USAGE_FIELDS},
                 }
             )
             return {
@@ -822,11 +996,8 @@ def request_one(
                 "response_model": response_model,
                 "response": content,
                 "finish_reason": choice.get("finish_reason"),
-                "usage": {
-                    "prompt_tokens": int(usage.get("prompt_tokens") or 0),
-                    "completion_tokens": int(usage.get("completion_tokens") or 0),
-                    "total_tokens": int(usage.get("total_tokens") or 0),
-                },
+                "usage": {key: usage[key] for key in USAGE_FIELDS},
+                "usage_status": usage["usage_status"],
                 "attempts": attempts,
             }
         except HTTPError as error:
@@ -852,6 +1023,8 @@ def request_one(
                 "ok": False,
                 "elapsed_seconds": time.monotonic() - started,
                 "error": detail,
+                "usage_status": "unknown",
+                "usage": {key: None for key in USAGE_FIELDS},
             }
         )
         if not retryable or attempt == retries:
@@ -864,11 +1037,8 @@ def request_one(
                 "seed": seed,
                 "request_sha256": canonical_hash(payload),
                 "response": "",
-                "usage": {
-                    "prompt_tokens": 0,
-                    "completion_tokens": 0,
-                    "total_tokens": 0,
-                },
+                "usage": {key: None for key in USAGE_FIELDS},
+                "usage_status": "unknown",
                 "attempts": attempts,
                 "error": detail,
             }
@@ -880,7 +1050,9 @@ def load_latest_responses(path: Path) -> dict[str, dict[str, Any]]:
     rows = {}
     if not path.exists():
         return rows
-    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for line_number, line in enumerate(
+        path.read_text(encoding="utf-8").splitlines(), start=1
+    ):
         if not line:
             continue
         row = json.loads(line)
@@ -895,26 +1067,33 @@ def run_matrix(args: argparse.Namespace) -> int:
     root = args.experiment_dir.resolve()
     protocol = load_protocol(root)
     split = args.split
-    if not (root / "materialization.json").is_file():
-        raise RuntimeError("task materialization is missing")
+    _verify_materialized_split(root, protocol, split)
     if split == "calibration" and not (root / "selected-candidate.json").is_file():
         raise RuntimeError("calibration is sealed until discovery candidate freeze")
     if split == "confirmation" and not (root / "confirmation-open.json").is_file():
         raise RuntimeError("confirmation is sealed until safety certification passes")
     variants = tuple(args.variants or VARIANTS)
-    if not variants or len(variants) != len(set(variants)) or not set(variants) <= set(VARIANTS):
+    if (
+        not variants
+        or len(variants) != len(set(variants))
+        or not set(variants) <= set(VARIANTS)
+    ):
         raise ValueError("run variants are empty, duplicated, or unknown")
     service_preflight(root, protocol, split)
     items = read_json(root / "public" / f"{split}.json")
     endpoints = [row["base_url"] for row in protocol["service_manifest"]["endpoints"]]
     prompts = {
-        variant: (root / "prompts" / f"{variant}.system.txt").read_text(encoding="utf-8")
+        variant: (root / "prompts" / f"{variant}.system.txt").read_text(
+            encoding="utf-8"
+        )
         for variant in variants
     }
     output_paths = {
         variant: root / "responses" / split / f"{variant}.jsonl" for variant in variants
     }
-    completed = {variant: load_latest_responses(path) for variant, path in output_paths.items()}
+    completed = {
+        variant: load_latest_responses(path) for variant, path in output_paths.items()
+    }
     jobs = []
     for item_index, item in enumerate(items):
         task_id = str(item["id"])
@@ -941,7 +1120,10 @@ def run_matrix(args: argparse.Namespace) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
     workers = args.workers or int(protocol["execution"]["workers"])
     started = time.monotonic()
-    streams = {variant: path.open("a", encoding="utf-8") for variant, path in output_paths.items()}
+    streams = {
+        variant: path.open("a", encoding="utf-8")
+        for variant, path in output_paths.items()
+    }
     try:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {
@@ -949,7 +1131,9 @@ def run_matrix(args: argparse.Namespace) -> int:
                     request_one,
                     endpoint=endpoints[endpoint_slot],
                     model_id=protocol["service_manifest"]["request_model_id"],
-                    expected_model_id=protocol["service_manifest"]["expected_response_model_id"],
+                    expected_model_id=protocol["service_manifest"][
+                        "expected_response_model_id"
+                    ],
                     prompt=prompts[variant],
                     item=item,
                     variant=variant,
@@ -965,7 +1149,9 @@ def run_matrix(args: argparse.Namespace) -> int:
                 row = future.result()
                 if row["variant"] != variant or row["id"] != task_id:
                     raise RuntimeError("response identity differs from scheduled cell")
-                streams[variant].write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+                streams[variant].write(
+                    json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
+                )
                 streams[variant].flush()
                 completed[variant][task_id] = row
                 if completed_count % 500 == 0:
@@ -990,12 +1176,27 @@ def run_matrix(args: argparse.Namespace) -> int:
         rows = [completed[variant].get(task_id) for task_id in expected_ids]
         valid = sum(row is not None and bool(row.get("ok")) for row in rows)
         failed = len(rows) - valid
-        usage = {
-            key: sum(
-                int(row["usage"][key]) for row in rows if row is not None and bool(row.get("ok"))
-            )
-            for key in ("prompt_tokens", "completion_tokens", "total_tokens")
-        }
+        usage = {key: 0 for key in USAGE_FIELDS}
+        exact_rows = partial_rows = unknown_rows = 0
+        for row in rows:
+            if row is None or not bool(row.get("ok")):
+                continue
+            counters = exact_usage(row)
+            if counters is None:
+                if row.get("usage_status") == "partial":
+                    partial_rows += 1
+                else:
+                    unknown_rows += 1
+                continue
+            exact_rows += 1
+            for key in USAGE_FIELDS:
+                usage[key] += counters[key]
+        if valid and exact_rows == valid:
+            usage_status = "known"
+        elif exact_rows or partial_rows:
+            usage_status = "partial"
+        else:
+            usage_status = "unknown"
         summary = {
             "schema_version": "phiagent-searchqa-residual-response-run/v1",
             "status": "COMPLETE" if not failed else "FAILED_CELLS",
@@ -1005,6 +1206,10 @@ def run_matrix(args: argparse.Namespace) -> int:
             "valid_rows": valid,
             "failed_rows": failed,
             "usage": usage,
+            "usage_status": usage_status,
+            "known_usage_rows": exact_rows,
+            "partial_usage_rows": partial_rows,
+            "unknown_usage_rows": unknown_rows,
             "response_log_sha256": file_sha256(output_paths[variant]),
             "completed_at_utc": utc_now(),
         }
@@ -1029,23 +1234,35 @@ def _response_map(root: Path, split: str, variant: str) -> dict[str, Any]:
     verify_self_hash(summary, label=f"{split}/{variant} response summary")
     if summary["status"] != "COMPLETE":
         raise RuntimeError(f"{split}/{variant} response matrix is incomplete")
-    return load_latest_responses(root / "responses" / split / f"{variant}.jsonl")
+    log = root / "responses" / split / f"{variant}.jsonl"
+    if not log.is_file() or summary.get("response_log_sha256") != file_sha256(log):
+        raise RuntimeError(
+            f"{split}/{variant} response log differs from its frozen digest"
+        )
+    rows = load_latest_responses(log)
+    if len(rows) != summary.get("expected_rows"):
+        raise RuntimeError(
+            f"{split}/{variant} response log row count differs from its summary"
+        )
+    return rows
 
 
 def score_matrix(args: argparse.Namespace) -> int:
     root = args.experiment_dir.resolve()
-    load_protocol(root)
+    protocol = load_protocol(root)
     split = args.split
     if split == "calibration" and not (root / "selected-candidate.json").is_file():
         raise RuntimeError("calibration outcomes are sealed before candidate freeze")
     if split == "confirmation" and not (root / "confirmation-open.json").is_file():
         raise RuntimeError("confirmation outcomes are sealed before gate passage")
+    _verify_materialized_split(root, protocol, split)
     output = root / "analysis" / split / "matrix.jsonl"
     if output.exists():
         raise FileExistsError(output)
     public = read_json(root / "public" / f"{split}.json")
     labels = {
-        row["id"]: row["answers"] for row in read_json(root / "sealed_labels" / f"{split}.json")
+        row["id"]: row["answers"]
+        for row in read_json(root / "sealed_labels" / f"{split}.json")
     }
     responses = {variant: _response_map(root, split, variant) for variant in VARIANTS}
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -1058,8 +1275,13 @@ def score_matrix(args: argparse.Namespace) -> int:
                 response = responses[variant][task_id]
                 if not response["ok"]:
                     raise RuntimeError(f"invalid matrix cell: {task_id}/{variant}")
+                counters = exact_usage(response)
+                if counters is None:
+                    raise RuntimeError(
+                        f"unknown token usage in matrix cell: {task_id}/{variant}"
+                    )
                 metric = score_response(response["response"], labels[task_id])
-                total_tokens = int(response["usage"]["total_tokens"])
+                total_tokens = counters["total_tokens"]
                 arms[variant] = {
                     **metric,
                     "total_tokens": total_tokens,
@@ -1103,9 +1325,38 @@ def score_matrix(args: argparse.Namespace) -> int:
 
 
 def read_matrix(path: Path) -> list[dict[str, Any]]:
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    rows = [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line
+    ]
     if len(rows) != len({row["id"] for row in rows}):
         raise RuntimeError("score matrix contains duplicate task IDs")
+    return rows
+
+
+def read_score_matrix(
+    root: Path,
+    split: str,
+    protocol: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Read a score matrix only after binding it to its summary and materialization."""
+    _verify_materialized_split(root, protocol, split)
+    summary_path = root / "analysis" / split / "summary.json"
+    matrix_path = root / "analysis" / split / "matrix.jsonl"
+    summary = read_json(summary_path)
+    if not isinstance(summary, Mapping):
+        raise RuntimeError("score summary must be an object")
+    verify_self_hash(summary, label=f"{split} score summary")
+    if summary.get("status") != "COMPLETE":
+        raise RuntimeError(f"{split} score matrix is incomplete")
+    if not matrix_path.is_file() or summary.get("matrix_sha256") != file_sha256(
+        matrix_path
+    ):
+        raise RuntimeError(f"{split} score matrix differs from its frozen digest")
+    rows = read_matrix(matrix_path)
+    if summary.get("task_count") != len(rows):
+        raise RuntimeError(f"{split} score matrix count differs from its summary")
     return rows
 
 
@@ -1120,7 +1371,9 @@ def training_examples(
         candidate = row["arms"][candidate_variant]
         default = row["arms"][default_variant]
         default_tokens = int(default["total_tokens"])
-        token_delta = (int(candidate["total_tokens"]) - default_tokens) / max(default_tokens, 1)
+        token_delta = (int(candidate["total_tokens"]) - default_tokens) / max(
+            default_tokens, 1
+        )
         examples.append(
             {
                 "task_id": str(row["id"]),
@@ -1141,7 +1394,7 @@ def fit_candidate(args: argparse.Namespace) -> int:
     if (root / "responses" / "calibration").exists():
         raise RuntimeError("calibration responses exist before candidate freeze")
     matrix_path = root / "analysis" / "discovery" / "matrix.jsonl"
-    rows = read_matrix(matrix_path)
+    rows = read_score_matrix(root, "discovery", protocol)
     if len(rows) != SPLIT_SIZES["discovery"]:
         raise RuntimeError("discovery matrix has the wrong task count")
     default_variant, _, candidate_variants = router_spec(protocol)
@@ -1176,7 +1429,11 @@ def fit_candidate(args: argparse.Namespace) -> int:
     ]
     selection = {
         "schema_version": "phiagent-searchqa-residual-candidate/v1",
-        "status": ("DISCOVERY_CANDIDATE_FROZEN" if eligible else "NO_POSITIVE_DISCOVERY_CANDIDATE"),
+        "status": (
+            "DISCOVERY_CANDIDATE_FROZEN"
+            if eligible
+            else "NO_POSITIVE_DISCOVERY_CANDIDATE"
+        ),
         "selected_at_utc": utc_now(),
         "source_matrix_sha256": file_sha256(matrix_path),
         "protocol_sha256": protocol["canonical_sha256"],
@@ -1246,15 +1503,20 @@ def certify_candidate(args: argparse.Namespace) -> int:
     variant = str(selection["selected_variant"])
     operation = Operation(str(selection["selected_operation"]))
     default_variant, default_operation, candidate_variants = router_spec(protocol)
-    if variant not in candidate_variants or candidate_variants[variant] is not operation:
-        raise RuntimeError("selected candidate differs from frozen router specification")
+    if (
+        variant not in candidate_variants
+        or candidate_variants[variant] is not operation
+    ):
+        raise RuntimeError(
+            "selected candidate differs from frozen router specification"
+        )
     if selection.get("static_incumbent") != default_variant:
         raise RuntimeError("selected candidate static incumbent differs")
     training = read_json(root / "training" / f"{variant}.json")
     if training["training_sha256"] != selection["training_result_sha256"]:
         raise RuntimeError("selected training result identity differs")
     matrix_path = root / "analysis" / "calibration" / "matrix.jsonl"
-    rows = read_matrix(matrix_path)
+    rows = read_score_matrix(root, "calibration", protocol)
     if len(rows) != SPLIT_SIZES["calibration"]:
         raise RuntimeError("calibration matrix has the wrong task count")
     examples = training_examples(
@@ -1283,8 +1545,12 @@ def certify_candidate(args: argparse.Namespace) -> int:
         print(json.dumps(result, sort_keys=True))
         return 1
     override_task_hashes = {str(row["task_sha256"]) for row in selected_records}
-    full_policy_evidence = bool(protocol["residual_router"]["full_policy_calibration_evidence"])
-    reference_variant = str(protocol["residual_router"]["certificate_reference_variant"])
+    full_policy_evidence = bool(
+        protocol["residual_router"]["full_policy_calibration_evidence"]
+    )
+    reference_variant = str(
+        protocol["residual_router"]["certificate_reference_variant"]
+    )
     if reference_variant not in VARIANTS:
         raise RuntimeError("certificate reference variant is unknown")
     if full_policy_evidence:
@@ -1302,7 +1568,9 @@ def certify_candidate(args: argparse.Namespace) -> int:
                 {
                     "task_sha256": task_hash,
                     "utility": int(deployed["hard"]) - int(reference["hard"]),
-                    "harmful": bool(not int(deployed["hard"]) and int(reference["hard"])),
+                    "harmful": bool(
+                        not int(deployed["hard"]) and int(reference["hard"])
+                    ),
                     "token_delta": max(-1.0, min(1.0, token_delta)),
                     "overridden": overridden,
                 }
@@ -1409,7 +1677,9 @@ def certify_candidate(args: argparse.Namespace) -> int:
         "candidate_sha256": selection["canonical_sha256"],
         "certification_sha256": result["canonical_sha256"],
         "policy_sha256": policy.policy_sha256,
-        "confirmation_ids_sha256": file_sha256(root / "partitions" / "confirmation-ids.json"),
+        "confirmation_ids_sha256": file_sha256(
+            root / "partitions" / "confirmation-ids.json"
+        ),
     }
     opened["canonical_sha256"] = canonical_hash(opened)
     write_json(root / "confirmation-open.json", opened, new=True)
@@ -1457,7 +1727,9 @@ def paired_bootstrap_interval(
     count = len(differences)
     estimates = []
     for _ in range(samples):
-        estimates.append(sum(differences[generator.randrange(count)] for _ in range(count)) / count)
+        estimates.append(
+            sum(differences[generator.randrange(count)] for _ in range(count)) / count
+        )
     estimates.sort()
     return [
         estimates[int(0.025 * (samples - 1))],
@@ -1480,8 +1752,10 @@ def summarize_confirmation(args: argparse.Namespace) -> int:
     root = args.experiment_dir.resolve()
     protocol = load_protocol(root)
     policy = parse_policy(read_json(root / "policy.json"))
-    matrix = read_matrix(root / "analysis" / "confirmation" / "matrix.jsonl")
-    public = {row["id"]: row for row in read_json(root / "public" / "confirmation.json")}
+    matrix = read_score_matrix(root, "confirmation", protocol)
+    public = {
+        row["id"]: row for row in read_json(root / "public" / "confirmation.json")
+    }
     method_variants = {
         "No Skill": "no_skill",
         "SkillOpt": "skillopt",
@@ -1570,8 +1844,12 @@ def summarize_confirmation(args: argparse.Namespace) -> int:
     ablations = {
         variant: {
             "successes": sum(int(row["arms"][variant]["hard"]) for row in matrix),
-            "success_rate": statistics.fmean(int(row["arms"][variant]["hard"]) for row in matrix),
-            "total_tokens": sum(int(row["arms"][variant]["total_tokens"]) for row in matrix),
+            "success_rate": statistics.fmean(
+                int(row["arms"][variant]["hard"]) for row in matrix
+            ),
+            "total_tokens": sum(
+                int(row["arms"][variant]["total_tokens"]) for row in matrix
+            ),
         }
         for variant in ("add", "delete", "modify")
     }
@@ -1589,7 +1867,8 @@ def summarize_confirmation(args: argparse.Namespace) -> int:
         "trace_sha256": canonical_hash(traces),
         "claim_gate": {
             "ours_better_than_every_compared_method": all(
-                ours_successes > summaries[method]["successes"] for method in method_variants
+                ours_successes > summaries[method]["successes"]
+                for method in method_variants
             ),
             "all_model_calls_equal": all(
                 values["model_calls"] == count for values in summaries.values()

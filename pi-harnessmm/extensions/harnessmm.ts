@@ -11,13 +11,15 @@
  *   integrations/deepseek_harness/cot_jev.mjs, sar_v2.mjs, sar_admission.mjs
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import type { Context as ModelContext } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { parseBank, type Bank, type BankState, type PublicResult, type ToolContract } from "../src/bank.ts";
 import { BankContractError, planInstruction, validateCotJev, type Policy } from "../src/policy.ts";
 import { SubstitutionController, type ControllerEvent } from "../src/controller.ts";
-import type { TrainPriors } from "../src/admission.ts";
+import { priorsProblem, type TrainPriors } from "../src/admission.ts";
 import { compactMessages, projectionBinding, slowTokensOf, toAuthoringMessage, userRequests, type PiMessage } from "../src/pi-messages.ts";
 import { modelReceiptText, receiptText, runTerminal, type TerminalReceipt } from "../src/terminal.ts";
 
@@ -47,10 +49,26 @@ function loadPolicy(): Policy {
 
 /** Frozen TRAIN priors for the priors-based admission (policy versions 8 and 10). */
 function loadPriors(): TrainPriors | null {
+  const file = process.env.HARNESSMM_TRAIN_PRIORS_FILE;
+  if (file) {
+    try {
+      const bytes = readFileSync(file);
+      const parsed = JSON.parse(bytes.toString("utf8")) as TrainPriors;
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      if (parsed?.source_sha256 !== digest || priorsProblem(parsed)) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
   const raw = process.env.HARNESSMM_TRAIN_PRIORS;
   if (!raw) return null;
-  const parsed = JSON.parse(raw) as TrainPriors;
-  return parsed?.phase === "train" ? parsed : null;
+  try {
+    const parsed = JSON.parse(raw) as TrainPriors;
+    return priorsProblem(parsed) ? null : parsed;
+  } catch {
+    return null;
+  }
 }
 
 export default function harnessmm(pi: ExtensionAPI) {
@@ -83,7 +101,7 @@ export default function harnessmm(pi: ExtensionAPI) {
   pi.on("context", async (event) => {
     if (!policy.enabled) return;
     const messages = event.messages as unknown as PiMessage[];
-    const { messages: compacted, replacements } = compactMessages(messages);
+    const { messages: compacted, replacements } = compactMessages(messages, policy.version);
     if (!replacements) return;
     const before = messages.length;
     const after = compacted.length;
@@ -224,6 +242,21 @@ export default function harnessmm(pi: ExtensionAPI) {
         // Through pi's own tool interface, so every hook and permission check sees it.
         const receipt = await dispatch.run(true, () => callNative(ctx, args, signal));
         const text = receiptText(receipt);
+        if (receipt.status === "UNKNOWN") {
+          record({
+            kind: "jev/invalid-native-receipt",
+            call_id: decision.call.id,
+            reason: receipt.reason ?? "unreadable native receipt",
+          });
+          receipts.push({ id: decision.call.id, label: decision.candidate.label!, receipt });
+          results.push({
+            call_id: decision.call.id,
+            is_error: true,
+            status: "UNKNOWN",
+            reason: "unreadable_native_receipt",
+          });
+          break;
+        }
         controller.observeTool({ call_id: decision.call.id, name: decision.call.name, arguments: args, result: { observation: text } });
         receipts.push({ id: decision.call.id, label: decision.candidate.label!, receipt });
         results.push({ call_id: decision.call.id, is_error: receipt.return_code !== 0, status: "PARSED", value: { native_text: text } });
@@ -238,7 +271,9 @@ export default function harnessmm(pi: ExtensionAPI) {
         .filter(event => event.kind === "jev/decision")
         .reduce((total, event) => total + Number((event.usage as { totalTokens?: number } | undefined)?.totalTokens ?? 0), 0);
       const outcome = committed === 0
-        ? (events.some(event => event.kind === "sar/defer" || event.kind === "jev/full-cot") ? "deferred" : "completed")
+        ? (events.some(event => event.kind === "jev/invalid-native-receipt")
+          ? "failed"
+          : events.some(event => event.kind === "sar/defer" || event.kind === "jev/full-cot") ? "deferred" : "completed")
         : (receipts.at(-1)!.receipt.return_code !== 0 ? "failed" : "completed");
       const report = [
         `harnessmm: ${outcome}; ${committed} substitution(s) certified`,
@@ -273,11 +308,21 @@ async function callNative(ctx: ExtensionToolContext, args: { command: string; cw
     .join("\n");
   try {
     const parsed = JSON.parse(text) as TerminalReceipt;
-    if (typeof parsed.return_code === "number" && typeof parsed.stdout === "string") return parsed;
+    if (
+      Number.isSafeInteger(parsed.return_code)
+      && typeof parsed.stdout === "string"
+      && (parsed.stderr === null || typeof parsed.stderr === "string")
+    ) return parsed;
   } catch {
     /* fall through to an unreadable receipt */
   }
-  return { return_code: outcome.isError ? 1 : 0, stdout: text, stderr: outcome.isError ? text : null };
+  return {
+    return_code: -1,
+    stdout: text,
+    stderr: outcome.isError ? text : null,
+    status: "UNKNOWN",
+    reason: "native terminal result is not a readable receipt",
+  };
 }
 
 /** The id of the tool call that preceded the authoring turn, if any. */

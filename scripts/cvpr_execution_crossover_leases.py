@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from dataclasses import dataclass
-import fcntl
+from harnessmm import platform_compat as fcntl
 import hashlib
 import json
 import os

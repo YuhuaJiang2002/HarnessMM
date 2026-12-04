@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
+from harnessmm import platform_compat as fcntl
 import json
 import os
 from pathlib import Path
@@ -22,13 +22,20 @@ from scripts import run_deepseek_gaia2_campaign as campaign  # noqa: E402
 
 
 def successor_config(
-    original: dict, account: dict, source_revision: str,
+    original: dict,
+    account: dict,
+    source_revision: str,
     observation_encoding: str | None = None,
     execution_alignment: bool = False,
 ) -> dict:
     campaign.validate_config(original)
-    if account.get("http_status") != 200 or account.get("provider_account_available") is not True:
-        raise native.GateError("Verify the actual DeepSeek account before launching this successor")
+    if (
+        account.get("http_status") != 200
+        or account.get("provider_account_available") is not True
+    ):
+        raise native.GateError(
+            "Verify the actual DeepSeek account before launching this successor"
+        )
     value = {
         **original,
         "source_revision": source_revision,
@@ -53,9 +60,11 @@ def successor_config(
         from harnessmm.harness.gaia2_execution_contract import aligned_contract
 
         contract = aligned_contract()
-        value.update(native_execution_contract=contract,
-                     native_max_turns=contract["unspecified_user_turn_limit"],
-                     scenario_timeout_seconds=contract["outer_wall_timeout_seconds"])
+        value.update(
+            native_execution_contract=contract,
+            native_max_turns=contract["unspecified_user_turn_limit"],
+            scenario_timeout_seconds=contract["outer_wall_timeout_seconds"],
+        )
         value["parent_protocol"]["execution_repair"] = contract
     if original.get("provider_durable_capture") is True:
         value["parent_protocol"].update(
@@ -70,7 +79,12 @@ def successor_config(
 
 def launch(command: list[str], cwd: Path) -> dict:
     completed = subprocess.run(
-        command, cwd=cwd, capture_output=True, text=True, check=True, timeout=120,
+        command,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
         env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "PYTHONDONTWRITEBYTECODE": "1"},
     )
     receipt = json.loads(completed.stdout)
@@ -81,54 +95,93 @@ def launch(command: list[str], cwd: Path) -> dict:
 
 
 def prepare(
-    root: Path, config_path: Path, availability: Path, source_revision: str,
+    root: Path,
+    config_path: Path,
+    availability: Path,
+    source_revision: str,
     observation_encoding: str | None = None,
     execution_alignment: bool = False,
 ) -> None:
     native.require_remote()
     native.owned_path(root).mkdir(parents=True, exist_ok=False, mode=0o700)
     original, account = native.load(config_path), native.load(availability)
-    config = successor_config(original, account, source_revision, observation_encoding,
-                              execution_alignment)
+    config = successor_config(
+        original, account, source_revision, observation_encoding, execution_alignment
+    )
     native.persist(root / "CONFIG.json", config, immutable=True)
     hashes = native.freeze_source(root / "source")
     native.persist(root / "SOURCE_SHA256.json", hashes, immutable=True)
-    native.persist(root / "RESOURCE_SELECTION.json", native.resource_inventory(), immutable=True)
-    native.persist(root / "PREPARATION.json", {
-        **native.provenance(ROOT, sys.argv, config["split_seed"]),
-        "original_config": {"path": str(config_path), "sha256": native.file_hash(config_path)},
-        "availability": {"path": str(availability), "sha256": native.file_hash(availability)},
-        "source_revision": source_revision,
-        "local_benchmark_or_model_calls": 0,
-        "successor_task_id": "complete32-parent-then-train-rsi-val-freeze-test",
-    }, immutable=True)
+    native.persist(
+        root / "RESOURCE_SELECTION.json", native.resource_inventory(), immutable=True
+    )
+    native.persist(
+        root / "PREPARATION.json",
+        {
+            **native.provenance(ROOT, sys.argv, config["split_seed"]),
+            "original_config": {
+                "path": str(config_path),
+                "sha256": native.file_hash(config_path),
+            },
+            "availability": {
+                "path": str(availability),
+                "sha256": native.file_hash(availability),
+            },
+            "source_revision": source_revision,
+            "local_benchmark_or_model_calls": 0,
+            "successor_task_id": "complete32-parent-then-train-rsi-val-freeze-test",
+        },
+        immutable=True,
+    )
     pilot_command = [
-        config["are_python"], "-u", str(root / "source/scripts/run_deepseek_gaia2.py"),
-        "--config", str(root / "CONFIG.json"), "--first-training",
-        "--run-dir", str(root / "pilot"), "--detach",
+        config["are_python"],
+        "-u",
+        str(root / "source/scripts/run_deepseek_gaia2.py"),
+        "--config",
+        str(root / "CONFIG.json"),
+        "--first-training",
+        "--run-dir",
+        str(root / "pilot"),
+        "--detach",
     ]
     pilot = launch(pilot_command, root / "source")
     native.persist(root / "PILOT_OWNER.json", pilot, immutable=True)
     worker_command = [
-        config["are_python"], "-u",
+        config["are_python"],
+        "-u",
         str(root / "source/scripts/advance_deepseek_gaia2_common_parent.py"),
-        "--run-dir", str(root), "--worker",
+        "--run-dir",
+        str(root),
+        "--worker",
     ]
     with (root / "advancer.log").open("xb") as stream:
         process = subprocess.Popen(
-            worker_command, cwd=root / "source", stdin=subprocess.DEVNULL,
-            stdout=stream, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True,
-            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "PYTHONDONTWRITEBYTECODE": "1"},
+            worker_command,
+            cwd=root / "source",
+            stdin=subprocess.DEVNULL,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+            env={
+                **os.environ,
+                "CUDA_VISIBLE_DEVICES": "",
+                "PYTHONDONTWRITEBYTECODE": "1",
+            },
         )
     receipt = {
-        "pid": process.pid, "command": worker_command, "started_at": native.utc_now(),
-        "run_dir": str(root), "pilot_owner_pid": pilot["pid"],
+        "pid": process.pid,
+        "command": worker_command,
+        "started_at": native.utc_now(),
+        "run_dir": str(root),
+        "pilot_owner_pid": pilot["pid"],
         "successor_task_id": "complete32-parent-then-train-rsi-val-freeze-test",
     }
     native.persist(root / "OWNER.json", receipt, immutable=True)
     time.sleep(2)
     if process.poll() is not None:
-        raise native.GateError("Advancer exited before durable monitoring; inspect advancer.log")
+        raise native.GateError(
+            "Advancer exited before durable monitoring; inspect advancer.log"
+        )
     print(json.dumps(receipt, sort_keys=True))
 
 
@@ -144,15 +197,23 @@ def worker(root: Path) -> int:
             if time.monotonic() - last_capacity >= 300:
                 native.persist(
                     root / "capacity" / f"{time.time_ns()}.json",
-                    native.resource_inventory(), immutable=True,
+                    native.resource_inventory(),
+                    immutable=True,
                 )
                 last_capacity = time.monotonic()
-            native.persist(root / "STATE.json", {
-                "at_utc": native.utc_now(), "owner_pid": os.getpid(), "phase": phase,
-                "CUDA_VISIBLE_DEVICES": "", "selected_gpus": [],
-                "cumulative_token_limit": None, "shared_gaia2_prompt": prompt_identity(),
-                "successor_task_id": "complete32-parent-then-train-rsi-val-freeze-test",
-            })
+            native.persist(
+                root / "STATE.json",
+                {
+                    "at_utc": native.utc_now(),
+                    "owner_pid": os.getpid(),
+                    "phase": phase,
+                    "CUDA_VISIBLE_DEVICES": "",
+                    "selected_gpus": [],
+                    "cumulative_token_limit": None,
+                    "shared_gaia2_prompt": prompt_identity(),
+                    "successor_task_id": "complete32-parent-then-train-rsi-val-freeze-test",
+                },
+            )
             pilot_summary = root / "pilot/trial/SUMMARY.json"
             if phase == "first-native-train-gate" and pilot_summary.is_file():
                 summary = native.load(pilot_summary)
@@ -162,15 +223,24 @@ def worker(root: Path) -> int:
                         + str(summary.get("blocker")),
                     )
                 command = [
-                    config["are_python"], "-u",
+                    config["are_python"],
+                    "-u",
                     str(root / "source/scripts/run_deepseek_gaia2_campaign.py"),
-                    "--config", str(root / "CONFIG.json"),
-                    "--pilot-summary", str(pilot_summary),
-                    "--run-dir", str(root / "campaign"), "--detach",
+                    "--config",
+                    str(root / "CONFIG.json"),
+                    "--pilot-summary",
+                    str(pilot_summary),
+                    "--run-dir",
+                    str(root / "campaign"),
+                    "--detach",
                 ]
-                native.persist(root / "CAMPAIGN_COMMAND.json", {"argv": command}, immutable=True)
                 native.persist(
-                    root / "CAMPAIGN_OWNER.json", launch(command, root / "source"), immutable=True,
+                    root / "CAMPAIGN_COMMAND.json", {"argv": command}, immutable=True
+                )
+                native.persist(
+                    root / "CAMPAIGN_OWNER.json",
+                    launch(command, root / "source"),
+                    immutable=True,
                 )
                 phase = "complete32-parent-then-train-rsi-val-freeze-test"
             if phase != "first-native-train-gate":
@@ -178,14 +248,31 @@ def worker(root: Path) -> int:
                 if path.is_file():
                     summary = native.load(path)
                     native.persist(root / "LATEST_CAMPAIGN.json", summary)
-                    if summary.get("phase") in ("complete", "parent_complete", "blocked"):
-                        native.persist(root / "TERMINAL.json", {
-                            "at_utc": native.utc_now(), "phase": summary["phase"],
-                            "final_test_complete": summary.get("final_test_complete") is True,
-                            "source": str(path), "source_sha256": native.file_hash(path),
-                            "cumulative_token_limit": None,
-                        }, immutable=True)
-                        return 0 if summary["phase"] in ("complete", "parent_complete") else 2
+                    if summary.get("phase") in (
+                        "complete",
+                        "parent_complete",
+                        "blocked",
+                    ):
+                        native.persist(
+                            root / "TERMINAL.json",
+                            {
+                                "at_utc": native.utc_now(),
+                                "phase": summary["phase"],
+                                "final_test_complete": summary.get(
+                                    "final_test_complete"
+                                )
+                                is True,
+                                "source": str(path),
+                                "source_sha256": native.file_hash(path),
+                                "cumulative_token_limit": None,
+                            },
+                            immutable=True,
+                        )
+                        return (
+                            0
+                            if summary["phase"] in ("complete", "parent_complete")
+                            else 2
+                        )
             time.sleep(config["heartbeat_seconds"])
 
 
@@ -195,7 +282,9 @@ def main() -> int:
     parser.add_argument("--config", type=Path)
     parser.add_argument("--availability", type=Path)
     parser.add_argument("--source-revision")
-    parser.add_argument("--observation-encoding", choices=("canonical_json", "native_text"))
+    parser.add_argument(
+        "--observation-encoding", choices=("canonical_json", "native_text")
+    )
     parser.add_argument("--align-figure2-execution", action="store_true")
     parser.add_argument("--worker", action="store_true")
     args = parser.parse_args()
@@ -204,16 +293,29 @@ def main() -> int:
         try:
             return worker(args.run_dir)
         except Exception as error:
-            native.persist(args.run_dir / "FAILURE.json", {
-                "at_utc": native.utc_now(), "type": type(error).__name__, "message": str(error),
-                "cumulative_token_limit": None, "new_actor_replay_permitted": False,
-            }, immutable=True)
+            native.persist(
+                args.run_dir / "FAILURE.json",
+                {
+                    "at_utc": native.utc_now(),
+                    "type": type(error).__name__,
+                    "message": str(error),
+                    "cumulative_token_limit": None,
+                    "new_actor_replay_permitted": False,
+                },
+                immutable=True,
+            )
             raise
     if args.config is None or args.availability is None or not args.source_revision:
-        parser.error("New successors need --config, --availability and --source-revision")
+        parser.error(
+            "New successors need --config, --availability and --source-revision"
+        )
     prepare(
-        args.run_dir, args.config, args.availability, args.source_revision,
-        args.observation_encoding, args.align_figure2_execution,
+        args.run_dir,
+        args.config,
+        args.availability,
+        args.source_revision,
+        args.observation_encoding,
+        args.align_figure2_execution,
     )
     return 0
 

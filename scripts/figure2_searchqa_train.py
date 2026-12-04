@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import fcntl
+from harnessmm import platform_compat as fcntl
 import gzip
 import hashlib
 import importlib.metadata

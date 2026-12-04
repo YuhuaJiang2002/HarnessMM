@@ -7,7 +7,7 @@ import argparse
 from contextlib import ExitStack
 import csv
 from datetime import datetime
-import fcntl
+from harnessmm import platform_compat as fcntl
 import hashlib
 import io
 import json

@@ -137,7 +137,9 @@ export class SubstitutionController {
       this.record({ kind: "sar/defer", bank_sha256: bank.sha256, reason: "public_state_too_large", bytes: byteUpper(bounded), limit: this.policy.maximum_public_bytes });
       return { kind: "slow", reason: "public_state_too_large" };
     }
-    const fullSAR = this.policy.version === 6;
+    const fullSAR = this.policy.version === 6
+      || this.policy.version === 8
+      || this.policy.version === 10;
     const priorsPath = this.policy.version === 8 || this.policy.version === 10;
     const admission: AdmissionResultKind = priorsPath
       ? admit(state, this.priors, this.episodeId, fullSAR)
@@ -219,17 +221,30 @@ export class SubstitutionController {
     }
     this.pending.delete(event.call_id);
     this.done.add(event.call_id);
-    this.substitutions += 1;
     let observation: any = event.result.observation;
     try {
       if (typeof observation === "string") observation = JSON.parse(observation);
     } catch {
       /* keep the raw text */
     }
+    if (
+      observation?.status === "UNKNOWN"
+      || !Number.isSafeInteger(observation?.return_code)
+    ) {
+      this.record({
+        kind: "sar/uncertified-execution",
+        call_id: event.call_id,
+        reason: "unreadable_native_receipt",
+        certified_substitution: 0,
+        executed_native_receipt: event.result,
+      });
+      return;
+    }
     if (observation?.executed === false) {
       this.record({ kind: "sar/uncertified-execution", call_id: event.call_id, reason: "shared_parent_suppressed_action", certified_substitution: 0, executed_native_receipt: event.result });
       return;
     }
+    this.substitutions += 1;
     this.record({
       kind: "sar/substitution-certificate",
       schema: "certified-native-substitution/v1",

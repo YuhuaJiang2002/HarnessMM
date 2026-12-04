@@ -30,7 +30,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from copy import deepcopy
 import csv
-import fcntl
+from harnessmm import platform_compat as fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.metadata

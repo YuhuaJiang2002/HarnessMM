@@ -3,13 +3,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from harnessmm.evaluation.deployment_token_accounting import (
     ALFWORLD_SYSTEM_PROMPT,
     ActorCallRecorder,
     RecordedActorCall,
+    UsageError,
     account_actor_episode,
     build_skill_prompt,
     count_skill_artifact,
+    usage_fields,
 )
 
 
@@ -152,7 +156,8 @@ def test_actor_recorder_preserves_payload_and_restores_backend(tmp_path: Path) -
     backend = Backend()
     original = backend._post_chat_completion
     with ActorCallRecorder(backend, tmp_path) as recorder:
-        recorder.start_episode("task:1", tmp_path)
+        # The episode id becomes a directory name; ':' is illegal on Windows.
+        recorder.start_episode("task-1", tmp_path)
         response = backend._post_chat_completion(
             {"messages": [{"role": "user", "content": "hi"}]},
             5,
@@ -164,3 +169,65 @@ def test_actor_recorder_preserves_payload_and_restores_backend(tmp_path: Path) -
     assert calls[0].request["messages"][0]["content"] == "hi"
     assert calls[0].response["model"] == "qwen"
     assert backend._post_chat_completion == original
+
+
+@pytest.mark.parametrize(
+    ("response", "kind"),
+    [
+        ({}, "missing"),
+        ({"usage": None}, "missing"),
+        ({"usage": {}}, "partial"),
+        ({"usage": {"prompt_tokens": 10}}, "partial"),
+        (
+            {
+                "usage": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 7,
+                    "total_tokens": 18,
+                }
+            },
+            "inconsistent",
+        ),
+        (
+            {
+                "usage": {
+                    "prompt_tokens": -1,
+                    "completion_tokens": 0,
+                    "total_tokens": -1,
+                }
+            },
+            "negative",
+        ),
+        (
+            {
+                "usage": {
+                    "prompt_tokens": True,
+                    "completion_tokens": 0,
+                    "total_tokens": 1,
+                }
+            },
+            "invalid",
+        ),
+    ],
+)
+def test_usage_fields_rejects_unknown_or_inconsistent_usage(response, kind):
+    with pytest.raises(UsageError) as error:
+        usage_fields(response)
+    assert error.value.kind == kind
+
+
+def test_usage_fields_accepts_exact_zero_and_derives_only_a_known_total():
+    assert usage_fields(
+        {
+            "usage": {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+            }
+        }
+    ) == (0, 0, 0)
+    assert usage_fields({"usage": {"input_tokens": 10, "output_tokens": 7}}) == (
+        10,
+        7,
+        17,
+    )

@@ -13,7 +13,7 @@ import argparse
 import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
-import fcntl
+from harnessmm import platform_compat as fcntl
 import hashlib
 import importlib.metadata
 import json

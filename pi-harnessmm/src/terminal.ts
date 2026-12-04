@@ -6,7 +6,7 @@
  * that receipt as JSON text. Arguments and receipt shape match the frozen
  * `terminal` contract (`command`, `cwd`, `timeout_sec`).
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
 /** Maximum bytes of each stream kept in the receipt; the rest is dropped with a marker. */
@@ -28,6 +28,9 @@ export interface TerminalReceipt {
   return_code: number;
   stdout: string;
   stderr: string | null;
+  /** Set when the host result could not be decoded into an exact receipt. */
+  status?: "PARSED" | "UNKNOWN";
+  reason?: string;
 }
 
 export interface TerminalRequest {
@@ -42,7 +45,11 @@ export async function runTerminal(request: TerminalRequest, options: { cwd: stri
   if (!existsSync(cwd)) {
     return { return_code: 1, stdout: "", stderr: `working directory does not exist: ${cwd}` };
   }
-  const shell = options.shell ?? "/bin/bash";
+  // POSIX defaults to /bin/bash; Windows has no such path, so use a bash on PATH
+  // (Git for Windows) or an explicitly configured shell.
+  const shell = options.shell
+    ?? process.env.HARNESSMM_SHELL
+    ?? (process.platform === "win32" ? "bash" : "/bin/bash");
   const child = spawn(shell, ["-c", request.command], {
     cwd,
     env: scrubbedEnvironment(),
@@ -50,27 +57,35 @@ export async function runTerminal(request: TerminalRequest, options: { cwd: stri
     detached: process.platform !== "win32",
   });
 
-  const out: Buffer[] = [];
-  const err: Buffer[] = [];
-  let outBytes = 0;
-  let errBytes = 0;
-  let truncated = false;
-  const collect = (chunks: Buffer[], chunk: Buffer, used: number) => {
-    if (used >= MAX_STREAM_BYTES) {
-      truncated = true;
-      return used;
-    }
-    const room = MAX_STREAM_BYTES - used;
-    chunks.push(chunk.subarray(0, room));
-    if (chunk.length > room) truncated = true;
-    return used + Math.min(chunk.length, room);
+  type StreamState = {
+    chunks: Buffer[];
+    kept: number;
+    seen: number;
+    truncated: boolean;
   };
-  child.stdout?.on("data", (chunk: Buffer) => {
-    outBytes = collect(out, chunk, outBytes);
-  });
-  child.stderr?.on("data", (chunk: Buffer) => {
-    errBytes = collect(err, chunk, errBytes);
-  });
+  const out: StreamState = { chunks: [], kept: 0, seen: 0, truncated: false };
+  const err: StreamState = { chunks: [], kept: 0, seen: 0, truncated: false };
+  const collect = (state: StreamState, chunk: Buffer) => {
+    state.seen += chunk.length;
+    if (state.seen > MAX_STREAM_BYTES) state.truncated = true;
+    state.chunks.push(chunk);
+    state.kept += chunk.length;
+    // Keep the most recent bytes: a guard that greps the last line of a long
+    // build log must see that line, not the first 96 KiB.
+    while (state.kept > MAX_STREAM_BYTES) {
+      const excess = state.kept - MAX_STREAM_BYTES;
+      const first = state.chunks[0];
+      if (first.length <= excess) {
+        state.chunks.shift();
+        state.kept -= first.length;
+      } else {
+        state.chunks[0] = first.subarray(excess);
+        state.kept -= excess;
+      }
+    }
+  };
+  child.stdout?.on("data", (chunk: Buffer) => collect(out, chunk));
+  child.stderr?.on("data", (chunk: Buffer) => collect(err, chunk));
 
   let timedOut = false;
   const timeoutMs = (request.timeout_sec ?? DEFAULT_TIMEOUT_SEC) * 1000;
@@ -87,7 +102,7 @@ export async function runTerminal(request: TerminalRequest, options: { cwd: stri
 
   const exitCode = await new Promise<number>(resolve => {
     child.on("error", error => {
-      err.push(Buffer.from(String(error)));
+      collect(err, Buffer.from(String(error)));
       resolve(127);
     });
     child.on("close", code => resolve(code ?? (timedOut ? 124 : 1)));
@@ -95,11 +110,13 @@ export async function runTerminal(request: TerminalRequest, options: { cwd: stri
   if (timer) clearTimeout(timer);
   options.signal?.removeEventListener("abort", onAbort);
 
-  const stdout = tail(Buffer.concat(out).toString("utf8")) + (truncated && outBytes >= MAX_STREAM_BYTES ? "\n[truncated]" : "");
-  const stderrText = Buffer.concat(err).toString("utf8");
+  const stdout = Buffer.concat(out.chunks).toString("utf8")
+    + (out.truncated ? "\n[truncated]" : "");
+  const stderrText = Buffer.concat(err.chunks).toString("utf8")
+    + (err.truncated ? "\n[truncated]" : "");
   return {
     return_code: timedOut ? 124 : exitCode,
-    stdout,
+    stdout: tail(stdout),
     stderr: stderrText.length > 0 ? tail(stderrText) : null,
   };
 }
@@ -110,6 +127,11 @@ function tail(text: string): string {
 }
 
 function killTree(pid: number): void {
+  if (process.platform === "win32") {
+    // Windows has no process groups here: kill the shell and its children.
+    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+    return;
+  }
   try {
     process.kill(-pid, "SIGKILL");
   } catch {

@@ -5,7 +5,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-import fcntl
+from harnessmm import platform_compat as fcntl
 import hashlib
 import json
 import os

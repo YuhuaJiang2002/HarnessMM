@@ -51,23 +51,35 @@ export function userRequests(messages: readonly PiMessage[], beforeIndex: number
 
 /**
  * Remove the `<CHISEL_PLAN>` block from assistant text.
- * Reasoning and tool calls are preserved, and the replacement is only returned
- * when the original carried a bank, so unrelated messages stay untouched.
+ * From policy v8 the contract also accepts a bank authored in reasoning, so the
+ * same block is stripped from thinking parts; the rest of the reasoning and all
+ * tool calls are preserved. The replacement is only returned when the original
+ * carried a bank, so unrelated messages stay untouched.
  */
-export function compactMessages(messages: PiMessage[]): { messages: PiMessage[]; replacements: number; originals: Map<string, unknown> } {
+export function compactMessages(messages: PiMessage[], policyVersion = 8): { messages: PiMessage[]; replacements: number; originals: Map<string, unknown> } {
+  const bankInReasoning = policyVersion >= 8;
+  const hasBlock = (value: unknown): boolean => typeof value === "string" && value.includes("<CHISEL_PLAN>");
   const originals = new Map<string, unknown>();
   let replacements = 0;
   const next = messages.map(message => {
     if (message.role !== "assistant" || !Array.isArray(message.content)) return message;
     const content = message.content as any[];
-    const hasBank = content.some(part => part?.type === "text" && typeof part.text === "string" && part.text.includes("<CHISEL_PLAN>"));
+    const hasBank = content.some(part =>
+      (part?.type === "text" && hasBlock(part.text))
+      || (bankInReasoning && part?.type === "thinking" && hasBlock(part.thinking)));
     if (!hasBank) return message;
     const calls = content.filter(part => part?.type === "toolCall");
     if (calls[0]) originals.set(String(calls[0].id), structuredClone(message));
     const stripped = content.flatMap(part => {
-      if (part?.type !== "text" || typeof part.text !== "string") return [part];
-      const text = part.text.replace(/<CHISEL_PLAN>[\s\S]*?<\/CHISEL_PLAN>/g, "").trim();
-      return text ? [{ ...part, text }] : [];
+      if (part?.type === "text" && typeof part.text === "string") {
+        const text = part.text.replace(/<CHISEL_PLAN>[\s\S]*?<\/CHISEL_PLAN>/g, "").trim();
+        return text ? [{ ...part, text }] : [];
+      }
+      if (bankInReasoning && part?.type === "thinking" && typeof part.thinking === "string") {
+        const thinking = part.thinking.replace(/<CHISEL_PLAN>[\s\S]*?<\/CHISEL_PLAN>/g, "").trim();
+        return thinking ? [{ ...part, thinking }] : [];
+      }
+      return [part];
     });
     if (JSON.stringify(stripped) === JSON.stringify(content)) return message;
     replacements += 1;

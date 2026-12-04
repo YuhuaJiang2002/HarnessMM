@@ -13,7 +13,11 @@ import os
 from pathlib import Path
 import platform
 import re
-import resource
+
+try:
+    import resource
+except ImportError:  # Windows has no POSIX resource module.
+    resource = None
 import shutil
 import socket
 import subprocess
@@ -52,7 +56,9 @@ def now() -> str:
 
 def digest(value: Any) -> str:
     return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
     ).hexdigest()
 
 
@@ -67,21 +73,35 @@ def read_json(path: Path) -> Any:
 def write_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     pending = path.with_suffix(path.suffix + ".pending")
-    pending.write_text(json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    pending.write_text(
+        json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    )
     pending.replace(path)
 
 
 def capture(command: Sequence[str], *, cwd: Path | None = None) -> dict[str, Any]:
     result = subprocess.run(
-        list(command), cwd=cwd, text=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, check=False,
+        list(command),
+        cwd=cwd,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
     )
-    return {"command": list(command), "returncode": result.returncode, "output": result.stdout}
+    return {
+        "command": list(command),
+        "returncode": result.returncode,
+        "output": result.stdout,
+    }
 
 
 def floorplan(gamefile: str) -> str:
     path = Path(gamefile)
-    if path.is_absolute() or ".." in path.parts or path.parts[:2] != ("json_2.1.1", "train"):
+    if (
+        path.is_absolute()
+        or ".." in path.parts
+        or path.parts[:2] != ("json_2.1.1", "train")
+    ):
         raise ValueError("Only frozen relative ALFWorld TRAIN gamefiles are permitted")
     match = re.search(r"-(\d+)$", path.parent.parent.name)
     if not match:
@@ -97,7 +117,9 @@ def split_tasks(items: Sequence[Mapping[str, Any]], seed: int) -> dict[str, Any]
     groups: dict[str, list[str]] = {}
     for row in items:
         groups.setdefault(floorplan(str(row["gamefile"])), []).append(str(row["id"]))
-    ranked = sorted(groups, key=lambda group: digest([seed, "discovery-floorplan-v1", group]))
+    ranked = sorted(
+        groups, key=lambda group: digest([seed, "discovery-floorplan-v1", group])
+    )
     target = max(1, round(len(items) * 0.2))
     chosen: list[str] = []
     discovery_groups: list[str] = []
@@ -113,7 +135,9 @@ def split_tasks(items: Sequence[Mapping[str, Any]], seed: int) -> dict[str, Any]
         "discovery": [row["id"] for row in items if row["id"] in selected],
         "evaluation": [row["id"] for row in items if row["id"] not in selected],
         "discovery_groups": discovery_groups,
-        "evaluation_groups": [group for group in ranked if group not in discovery_groups],
+        "evaluation_groups": [
+            group for group in ranked if group not in discovery_groups
+        ],
     }
 
 
@@ -128,7 +152,9 @@ def freeze(args: argparse.Namespace) -> int:
     items_path = source / "splits/confirmation/val/items.json"
     items = read_json(items_path)
     if len(items) != 60:
-        raise ValueError("This bounded opened-development pilot requires complete previous60")
+        raise ValueError(
+            "This bounded opened-development pilot requires complete previous60"
+        )
     split = split_tasks(items, args.seed)
     if len(split["evaluation"]) < 36:
         raise ValueError("Too few floorplan-disjoint evaluation tasks")
@@ -165,19 +191,29 @@ def freeze(args: argparse.Namespace) -> int:
         policy["harness_sha256"] = digest(policy)
         baseline_records[arm] = policy
     manifest = {
-        "schema_version": SCHEMA, "created_at": now(), "exposure": EXPOSURE,
+        "schema_version": SCHEMA,
+        "created_at": now(),
+        "exposure": EXPOSURE,
         "scientific_status": "UNVALIDATED_NEW_WHOLE_TASK_INTERVENTION_PILOT",
         "task_inventory": [
             {**item, "group_id": floorplan(item["gamefile"])} for item in items
         ],
-        "split": split, "baselines": baseline_records,
+        "split": split,
+        "baselines": baseline_records,
         "budget": {
-            "max_steps": 50, "max_completion_tokens": 2048, "temperature": 0.0,
-            "history_length": 2, "request_timeout_seconds": 180,
-            "provider_retries": 0, "candidate_count": 1, "proposer_calls": 1,
+            "max_steps": 50,
+            "max_completion_tokens": 2048,
+            "temperature": 0.0,
+            "history_length": 2,
+            "request_timeout_seconds": 180,
+            "provider_retries": 0,
+            "candidate_count": 1,
+            "proposer_calls": 1,
             "proposer_max_completion_tokens": 4096,
-            "seed": args.seed, "random_window": 8,
-            "memory_characters": 1500, "max_entries": 4,
+            "seed": args.seed,
+            "random_window": 8,
+            "memory_characters": 1500,
+            "max_entries": 4,
         },
         "selection_rules": {
             "parent": "Discovery all-task official success descending; exact total tokens ascending; arm ID",
@@ -187,7 +223,8 @@ def freeze(args: argparse.Namespace) -> int:
         },
         "metric": {
             "name": "ALFWorld official episode success (TextWorld info.won)",
-            "type": "binary_task_success", "aggregation": "all frozen task IDs, equal episode weight",
+            "type": "binary_task_success",
+            "aggregation": "all frozen task IDs, equal episode weight",
             "failure_mask": "Infrastructure-invalid is null, never zero; report coverage and bounds",
         },
         "identity_boundary": {
@@ -197,7 +234,9 @@ def freeze(args: argparse.Namespace) -> int:
             "intervention": "Paired task/seed whole-task reruns; hash-randomized task-arm schedule",
             "random_control": "Common budget caps, not exact realized token/activation-count matching",
             "source_split": "TRAIN; previously opened60; no official valid_unseen calls",
-            "fresh_confirmation": False, "certificate": False, "sota_claim": False,
+            "fresh_confirmation": False,
+            "certificate": False,
+            "sota_claim": False,
             "new_outer_loop_baseline": False,
             "skillopt_source_commit": SKILLOPT_COMMIT,
         },
@@ -209,35 +248,56 @@ def freeze(args: argparse.Namespace) -> int:
     manifest["manifest_sha256"] = digest(manifest)
     write_json(output / "manifest.json", manifest)
     shutil.copy2(__file__, output / "run_chisel_repair_alfworld.py")
-    write_json(output / "readiness.json", {
-        "status": "AWAITING_REMOTE_BIND", "manifest_sha256": manifest["manifest_sha256"],
-        "discovery_tasks": len(split["discovery"]), "evaluation_tasks": len(split["evaluation"]),
-        "opened_tasks": 60, "group_overlap": [],
-        "remaining_gates": ["Pinned actor endpoint/revision/GPU provenance", "Remote runtime/data audit"],
-        "command": (
-            "python scripts/run_chisel_repair_alfworld.py bind --study-dir STUDY "
-            "--skillopt-root SKILLOPT --data-root DATA --base-url URL --model-id MODEL "
-            "--model-repository REPO --model-revision COMMIT --gpu-manifest GPU_JSON "
-            "--visible-devices INDICES --authorized-hostname HOST; "
-            "python scripts/run_chisel_repair_alfworld.py run --study-dir STUDY "
-            "--phase discovery_baselines --workers 12"
-        ),
-    })
-    print(json.dumps({"status": "FROZEN", "study_dir": str(output),
-                      "discovery": len(split["discovery"]), "evaluation": len(split["evaluation"])}))
+    write_json(
+        output / "readiness.json",
+        {
+            "status": "AWAITING_REMOTE_BIND",
+            "manifest_sha256": manifest["manifest_sha256"],
+            "discovery_tasks": len(split["discovery"]),
+            "evaluation_tasks": len(split["evaluation"]),
+            "opened_tasks": 60,
+            "group_overlap": [],
+            "remaining_gates": [
+                "Pinned actor endpoint/revision/GPU provenance",
+                "Remote runtime/data audit",
+            ],
+            "command": (
+                "python scripts/run_chisel_repair_alfworld.py bind --study-dir STUDY "
+                "--skillopt-root SKILLOPT --data-root DATA --base-url URL --model-id MODEL "
+                "--model-repository REPO --model-revision COMMIT --gpu-manifest GPU_JSON "
+                "--visible-devices INDICES --authorized-hostname HOST; "
+                "python scripts/run_chisel_repair_alfworld.py run --study-dir STUDY "
+                "--phase discovery_baselines --workers 12"
+            ),
+        },
+    )
+    print(
+        json.dumps(
+            {
+                "status": "FROZEN",
+                "study_dir": str(output),
+                "discovery": len(split["discovery"]),
+                "evaluation": len(split["evaluation"]),
+            }
+        )
+    )
     return 0
 
 
 def verify_manifest(study: Path) -> dict[str, Any]:
     value = read_json(study / "manifest.json")
-    if value.get("manifest_sha256") != digest({k: v for k, v in value.items() if k != "manifest_sha256"}):
+    if value.get("manifest_sha256") != digest(
+        {k: v for k, v in value.items() if k != "manifest_sha256"}
+    ):
         raise ValueError("Frozen study manifest hash mismatch")
     return value
 
 
 def remote_only(expected_host: str | None = None) -> None:
     if platform.system() != "Linux":
-        raise RuntimeError("Benchmark execution is remote-only; Linux authorized server required")
+        raise RuntimeError(
+            "Benchmark execution is remote-only; Linux authorized server required"
+        )
     if not expected_host or socket.gethostname() != expected_host:
         raise RuntimeError("Authorized executor hostname must match exactly")
 
@@ -248,7 +308,11 @@ def endpoint_url(value: str) -> str:
         raise ValueError("Invalid actor endpoint")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("Endpoint must contain no credentials/query/fragment")
-    return value.rstrip("/") if value.rstrip("/").endswith("/v1") else value.rstrip("/") + "/v1"
+    return (
+        value.rstrip("/")
+        if value.rstrip("/").endswith("/v1")
+        else value.rstrip("/") + "/v1"
+    )
 
 
 def get_models(base_url: str) -> dict[str, Any]:
@@ -266,7 +330,9 @@ def runtime_files(root: Path) -> None:
 def alfworld_environment_mode(manifest: Mapping[str, Any]) -> tuple[str, bool]:
     mode = manifest.get("alfworld_environment_mode", "train")
     if mode not in ("train", "eval_out_of_distribution"):
-        raise ValueError("Only the declared TRAIN or official valid_unseen ALF environment mode is supported")
+        raise ValueError(
+            "Only the declared TRAIN or official valid_unseen ALF environment mode is supported"
+        )
     return mode, mode == "train"
 
 
@@ -282,39 +348,63 @@ def runtime_check(args: argparse.Namespace) -> int:
     os.environ["ALFWORLD_WORKER_START_METHOD"] = "fork"
     sys.path.insert(0, str(args.skillopt_root.resolve()))
     sys.path.insert(0, str(ROOT / "scripts"))
-    write_json(output / "provenance.json", {
-        "hostname": socket.gethostname(), "command": sys.argv, "python": sys.executable,
-        "created_at": now(), "manifest_sha256": manifest["manifest_sha256"],
-        "runner_sha256": file_hash(Path(__file__)), "CUDA_VISIBLE_DEVICES": "",
-        "packages": capture([sys.executable, "-m", "pip", "freeze"]),
-        "model_calls": 0, "seed": manifest["budget"]["seed"],
-        "source_git_head": manifest["source_git"],
-    })
+    write_json(
+        output / "provenance.json",
+        {
+            "hostname": socket.gethostname(),
+            "command": sys.argv,
+            "python": sys.executable,
+            "created_at": now(),
+            "manifest_sha256": manifest["manifest_sha256"],
+            "runner_sha256": file_hash(Path(__file__)),
+            "CUDA_VISIBLE_DEVICES": "",
+            "packages": capture([sys.executable, "-m", "pip", "freeze"]),
+            "model_calls": 0,
+            "seed": manifest["budget"]["seed"],
+            "source_git_head": manifest["source_git"],
+        },
+    )
     from run_alfworld_autosaddler_worker import install_alfworld_unused_expert_guard
     from skillopt.envs.alfworld.rollout import build_alfworld_env
     from harnessmm.learning.counterfactual_repair import parse_patch  # noqa: F401
 
     guard = install_alfworld_unused_expert_guard()
-    first = next(item for item in manifest["task_inventory"]
-                 if item["id"] == manifest["split"]["discovery"][0])
+    first = next(
+        item
+        for item in manifest["task_inventory"]
+        if item["id"] == manifest["split"]["discovery"][0]
+    )
     env = None
     try:
-        env = build_alfworld_env(1, "train", manifest["budget"]["seed"], True, [first["gamefile"]])
+        env = build_alfworld_env(
+            1, "train", manifest["budget"]["seed"], True, [first["gamefile"]]
+        )
         observation, infos = env.reset({})
         actual_game = str(infos[0].get("extra.gamefile", ""))
         if not actual_game.endswith(first["gamefile"]):
             raise ValueError("Simulator reset loaded a different gamefile")
-        write_json(output / "result.json", {
-            "status": "CPU_RUNTIME_RESET_PASS", "id": first["id"], "gamefile": actual_game,
-            "gamefile_sha256": file_hash(args.data_root / first["gamefile"]),
-            "public_observation": observation["anchor"][0], "model_calls": 0,
-            "infrastructure_guard": guard, "same_state_clone_validated": False,
-            "created_at": now(),
-        })
+        write_json(
+            output / "result.json",
+            {
+                "status": "CPU_RUNTIME_RESET_PASS",
+                "id": first["id"],
+                "gamefile": actual_game,
+                "gamefile_sha256": file_hash(args.data_root / first["gamefile"]),
+                "public_observation": observation["anchor"][0],
+                "model_calls": 0,
+                "infrastructure_guard": guard,
+                "same_state_clone_validated": False,
+                "created_at": now(),
+            },
+        )
     except Exception as error:
-        write_json(output / "failure.json", {
-            "type": type(error).__name__, "message": str(error)[:800],
-        })
+        write_json(
+            output / "failure.json",
+            {
+                "type": type(error).__name__,
+                "message": str(error)[:800],
+            },
+        )
         raise
     finally:
         if env is not None:
@@ -323,31 +413,49 @@ def runtime_check(args: argparse.Namespace) -> int:
     return 0
 
 
-def binding_readiness(manifest: Mapping[str, Any], binding: Mapping[str, Any], study: Path) -> dict:
+def binding_readiness(
+    manifest: Mapping[str, Any], binding: Mapping[str, Any], study: Path
+) -> dict:
     mode, is_train = alfworld_environment_mode(manifest)
     result = {
-        "status": "READY_FOR_MATCHED_DISCOVERY" if is_train else "READY_FOR_FROZEN_OFFICIAL_COHORT",
-        "bound_at": now(), "binding_sha256": binding["binding_sha256"], "model_calls": 0,
+        "status": "READY_FOR_MATCHED_DISCOVERY"
+        if is_train
+        else "READY_FOR_FROZEN_OFFICIAL_COHORT",
+        "bound_at": now(),
+        "binding_sha256": binding["binding_sha256"],
+        "model_calls": 0,
     }
     if is_train:
-        result.update({
-            "discovery_tasks": len(manifest["split"]["discovery"]),
-            "evaluation_tasks": len(manifest["split"]["evaluation"]),
-            "command": [
-                sys.executable, str(Path(__file__).resolve()), "run", "--study-dir", str(study),
-                "--phase", "discovery_baselines", "--workers", "12",
-            ],
-        })
+        result.update(
+            {
+                "discovery_tasks": len(manifest["split"]["discovery"]),
+                "evaluation_tasks": len(manifest["split"]["evaluation"]),
+                "command": [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "run",
+                    "--study-dir",
+                    str(study),
+                    "--phase",
+                    "discovery_baselines",
+                    "--workers",
+                    "12",
+                ],
+            }
+        )
     else:
-        result.update({
-            "environment_mode": mode,
-            "task_count": len(manifest["task_inventory"]),
-            "task_counts_by_split": {
-                name: len(items) for name, items in manifest["split"].items()
-                if isinstance(items, list)
-            },
-            "execution_owner": "The frozen full-cohort runner, not the legacy discovery command",
-        })
+        result.update(
+            {
+                "environment_mode": mode,
+                "task_count": len(manifest["task_inventory"]),
+                "task_counts_by_split": {
+                    name: len(items)
+                    for name, items in manifest["split"].items()
+                    if isinstance(items, list)
+                },
+                "execution_owner": "The frozen full-cohort runner, not the legacy discovery command",
+            }
+        )
     return result
 
 
@@ -364,8 +472,13 @@ def bind(args: argparse.Namespace) -> int:
     os.environ["ALFWORLD_DATA"] = str(args.data_root.resolve())
     os.environ["ALFWORLD_WORKER_START_METHOD"] = "fork"
     sys.path.insert(0, str(args.skillopt_root.resolve()))
-    gpu = capture(["nvidia-smi", "--query-gpu=index,uuid,name,memory.used,memory.total,utilization.gpu",
-                   "--format=csv,noheader,nounits"])
+    gpu = capture(
+        [
+            "nvidia-smi",
+            "--query-gpu=index,uuid,name,memory.used,memory.total,utilization.gpu",
+            "--format=csv,noheader,nounits",
+        ]
+    )
     write_json(audit_root / "gpu_inventory.json", gpu)
     if gpu["returncode"] != 0:
         raise RuntimeError("GPU inventory inspection failed")
@@ -375,30 +488,45 @@ def bind(args: argparse.Namespace) -> int:
         if line.strip():
             index, uuid, *_ = (part.strip() for part in line.split(","))
             inventory[index] = inventory[uuid] = line.strip()
-    if (not devices or any(device not in inventory for device in devices)
-            or len({inventory[device] for device in devices}) != len(devices)):
-        raise ValueError("Parent-selected physical GPU indices/UUIDs are absent or duplicated")
+    if (
+        not devices
+        or any(device not in inventory for device in devices)
+        or len({inventory[device] for device in devices}) != len(devices)
+    ):
+        raise ValueError(
+            "Parent-selected physical GPU indices/UUIDs are absent or duplicated"
+        )
     if not re.fullmatch(r"[0-9a-f]{40,64}", args.model_revision):
-        raise ValueError("Model revision must be immutable commit/content hash, not main")
+        raise ValueError(
+            "Model revision must be immutable commit/content hash, not main"
+        )
     provenance = read_json(args.gpu_manifest)
     if not provenance:
         raise ValueError("Parent GPU/model provenance must be nonempty")
     shutil.copy2(args.gpu_manifest, audit_root / "parent_gpu_manifest.json")
     for name in ("alfworld", "textworld", "gymnasium", "omegaconf", "numpy"):
         importlib.metadata.version(name)
-    packages = dict(sorted(
-        (distribution.metadata["Name"], distribution.version)
-        for distribution in importlib.metadata.distributions() if distribution.metadata["Name"]
-    ))
+    packages = dict(
+        sorted(
+            (distribution.metadata["Name"], distribution.version)
+            for distribution in importlib.metadata.distributions()
+            if distribution.metadata["Name"]
+        )
+    )
     frozen_skillopt = study / "source/SkillOpt"
     shutil.copytree(
-        args.skillopt_root / "skillopt", frozen_skillopt / "skillopt",
+        args.skillopt_root / "skillopt",
+        frozen_skillopt / "skillopt",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "._*", ".DS_Store"),
     )
     sys.path.insert(0, str(frozen_skillopt))
     source_hashes = {}
     for path in sorted((frozen_skillopt / "skillopt").rglob("*")):
-        if path.is_file() and path.suffix in (".py", ".yaml") and not path.name.startswith("._"):
+        if (
+            path.is_file()
+            and path.suffix in (".py", ".yaml")
+            and not path.name.startswith("._")
+        ):
             source_hashes[str(path.relative_to(frozen_skillopt))] = file_hash(path)
     installed_sources = {}
     for name in ("alfworld", "textworld"):
@@ -421,20 +549,29 @@ def bind(args: argparse.Namespace) -> int:
                 data_hashes[str(path.relative_to(args.data_root))] = file_hash(path)
         metadata = read_json(game.parent / "traj_data.json")
         scene = str(metadata.get("scene", {}).get("floor_plan", ""))
-        if scene and re.sub(r"^FloorPlan", "", scene) != item["group_id"].removeprefix("FloorPlan"):
-            raise ValueError("Directory-derived floorplan disagrees with scene metadata")
+        if scene and re.sub(r"^FloorPlan", "", scene) != item["group_id"].removeprefix(
+            "FloorPlan"
+        ):
+            raise ValueError(
+                "Directory-derived floorplan disagrees with scene metadata"
+            )
     for path in sorted((args.data_root / "logic").iterdir()):
         if path.is_file():
             data_hashes[str(path.relative_to(args.data_root))] = file_hash(path)
     endpoints = [endpoint_url(url) for url in args.base_url]
     responses = [get_models(url) for url in endpoints]
-    if any(args.model_id not in {entry["id"] for entry in result.get("data", [])} for result in responses):
+    if any(
+        args.model_id not in {entry["id"] for entry in result.get("data", [])}
+        for result in responses
+    ):
         raise RuntimeError("Served model list disagrees with frozen actor model ID")
     runner_hashes = {"scripts/run_chisel_repair_alfworld.py": file_hash(Path(__file__))}
-    for name in ("harnessmm/learning/counterfactual_repair.py",
-                 "harnessmm/learning/stage_aware_adm.py",
-                 "harnessmm/learning/alfworld_autosaddler_pfn.py",
-                 "scripts/run_alfworld_autosaddler_worker.py"):
+    for name in (
+        "harnessmm/learning/counterfactual_repair.py",
+        "harnessmm/learning/stage_aware_adm.py",
+        "harnessmm/learning/alfworld_autosaddler_pfn.py",
+        "scripts/run_alfworld_autosaddler_worker.py",
+    ):
         path = ROOT / name
         runner_hashes[name] = file_hash(path)
     sys.path.insert(0, str(ROOT / "scripts"))
@@ -444,49 +581,93 @@ def bind(args: argparse.Namespace) -> int:
 
     guard = install_alfworld_unused_expert_guard()
     eval_dataset, is_train = alfworld_environment_mode(manifest)
-    first = (next(item for item in manifest["task_inventory"]
-                  if item["id"] == manifest["split"]["discovery"][0])
-             if is_train else manifest["task_inventory"][0])
+    first = (
+        next(
+            item
+            for item in manifest["task_inventory"]
+            if item["id"] == manifest["split"]["discovery"][0]
+        )
+        if is_train
+        else manifest["task_inventory"][0]
+    )
     check_env = build_alfworld_env(
-        1, eval_dataset, manifest["budget"]["seed"], is_train, [first["gamefile"]],
+        1,
+        eval_dataset,
+        manifest["budget"]["seed"],
+        is_train,
+        [first["gamefile"]],
     )
     try:
         observation, infos = check_env.reset({})
         actual_game = str(infos[0].get("extra.gamefile", ""))
         if not actual_game.endswith(first["gamefile"]):
             raise ValueError("Simulator reset loaded a different gamefile")
-        write_json(audit_root / "environment_reset.json", {
-            "id": first["id"], "gamefile": actual_game,
-            "public_observation": observation["anchor"][0], "model_calls": 0,
-            "infrastructure_guard": guard, "same_state_clone_validated": False,
-        })
+        write_json(
+            audit_root / "environment_reset.json",
+            {
+                "id": first["id"],
+                "gamefile": actual_game,
+                "public_observation": observation["anchor"][0],
+                "model_calls": 0,
+                "infrastructure_guard": guard,
+                "same_state_clone_validated": False,
+            },
+        )
     finally:
         check_env.envs.close()
     binding = {
-        "schema_version": SCHEMA, "bound_at": now(), "manifest_sha256": manifest["manifest_sha256"],
-        "hostname": socket.gethostname(), "python": sys.executable,
-        "skillopt_root": str(frozen_skillopt), "data_root": str(args.data_root.resolve()),
-        "model": {"id": args.model_id, "repository": args.model_repository,
-                  "revision": args.model_revision, "endpoints": endpoints,
-                  "thinking": "disabled", "transport": "OpenAI-compatible chat completions"},
-        "gpu": {"visible_devices": args.visible_devices,
-                "selected_physical_devices": [inventory[device] for device in devices],
-                "parent_selection_sha256": file_hash(args.gpu_manifest),
-                "executor_owns_model_service": False},
-        "source_hashes": source_hashes, "data_hashes": data_hashes,
+        "schema_version": SCHEMA,
+        "bound_at": now(),
+        "manifest_sha256": manifest["manifest_sha256"],
+        "hostname": socket.gethostname(),
+        "python": sys.executable,
+        "skillopt_root": str(frozen_skillopt),
+        "data_root": str(args.data_root.resolve()),
+        "model": {
+            "id": args.model_id,
+            "repository": args.model_repository,
+            "revision": args.model_revision,
+            "endpoints": endpoints,
+            "thinking": "disabled",
+            "transport": "OpenAI-compatible chat completions",
+        },
+        "gpu": {
+            "visible_devices": args.visible_devices,
+            "selected_physical_devices": [inventory[device] for device in devices],
+            "parent_selection_sha256": file_hash(args.gpu_manifest),
+            "executor_owns_model_service": False,
+        },
+        "source_hashes": source_hashes,
+        "data_hashes": data_hashes,
         "alfworld_environment_mode": eval_dataset,
         "tool_error_signal_version": TOOL_ERROR_SIGNAL_VERSION,
         "installed_scorer_sources_sha256": digest(installed_sources),
-        "adapter_source_hashes": runner_hashes, "packages": packages,
+        "adapter_source_hashes": runner_hashes,
+        "packages": packages,
         "git_head": capture(["git", "rev-parse", "HEAD"], cwd=ROOT),
-        "git_diff": capture(["git", "diff", "--", "scripts/run_chisel_repair_alfworld.py",
-                             "harnessmm/learning/counterfactual_repair.py"], cwd=ROOT),
-        "command": sys.argv, "environment": {"CUDA_VISIBLE_DEVICES": args.visible_devices},
+        "git_diff": capture(
+            [
+                "git",
+                "diff",
+                "--",
+                "scripts/run_chisel_repair_alfworld.py",
+                "harnessmm/learning/counterfactual_repair.py",
+            ],
+            cwd=ROOT,
+        ),
+        "command": sys.argv,
+        "environment": {"CUDA_VISIBLE_DEVICES": args.visible_devices},
     }
     binding["harness_hashes"] = {
-        arm: digest({"policy": policy["harness_sha256"], "budget": manifest["budget"],
-                     "alfworld_environment_mode": eval_dataset,
-                     "model": binding["model"], "adapter_source_hashes": runner_hashes})
+        arm: digest(
+            {
+                "policy": policy["harness_sha256"],
+                "budget": manifest["budget"],
+                "alfworld_environment_mode": eval_dataset,
+                "model": binding["model"],
+                "adapter_source_hashes": runner_hashes,
+            }
+        )
         for arm, policy in manifest["baselines"].items()
     }
     binding["binding_sha256"] = digest(binding)
@@ -502,7 +683,9 @@ def load_bound(study: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     manifest = verify_manifest(study)
     binding = read_json(study / "binding.json")
     remote_only(binding["hostname"])
-    if binding.get("binding_sha256") != digest({k: v for k, v in binding.items() if k != "binding_sha256"}):
+    if binding.get("binding_sha256") != digest(
+        {k: v for k, v in binding.items() if k != "binding_sha256"}
+    ):
         raise ValueError("Runtime binding hash mismatch")
     if binding["manifest_sha256"] != manifest["manifest_sha256"]:
         raise ValueError("Runtime belongs to a different frozen study")
@@ -513,8 +696,15 @@ def load_bound(study: Path) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def provider_call(
-    binding: Mapping[str, Any], *, endpoint_index: int, messages: Sequence[Mapping[str, str]],
-    max_tokens: int, seed: int, output: Path, timeout: int, stage: str,
+    binding: Mapping[str, Any],
+    *,
+    endpoint_index: int,
+    messages: Sequence[Mapping[str, str]],
+    max_tokens: int,
+    seed: int,
+    output: Path,
+    timeout: int,
+    stage: str,
     response_schema: Mapping[str, Any] | None = None,
     decision_token_ids: Sequence[int] | None = None,
 ) -> tuple[str, dict[str, int]]:
@@ -522,26 +712,50 @@ def provider_call(
     model = binding["model"]
     base_url = model["endpoints"][endpoint_index % len(model["endpoints"])]
     payload = {
-        "model": model["id"], "messages": list(messages), "temperature": 0,
-        "max_tokens": max_tokens, "seed": seed, "stream": False,
+        "model": model["id"],
+        "messages": list(messages),
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        "seed": seed,
+        "stream": False,
         "chat_template_kwargs": {"enable_thinking": False},
     }
     if response_schema is not None:
-        payload["response_format"] = {"type": "json_schema", "json_schema": {
-            "name": "alfworld_module_control", "strict": True, "schema": dict(response_schema),
-        }}
+        payload["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "alfworld_module_control",
+                "strict": True,
+                "schema": dict(response_schema),
+            },
+        }
     if decision_token_ids is not None:
-        if (stage != "local" or max_tokens != 1 or response_schema is not None
-                or not 2 <= len(decision_token_ids) <= 63
-                or len(set(decision_token_ids)) != len(decision_token_ids)
-                or any(type(token) is not int or token < 0 for token in decision_token_ids)):
-            raise ValueError("Single-token decisions require a bounded unique native token set")
-        payload.update(allowed_token_ids=list(decision_token_ids), logprobs=True,
-                       top_logprobs=len(decision_token_ids))
-    write_json(output / "request.json", {"endpoint": base_url, "stage": stage, "body": payload})
+        if (
+            stage != "local"
+            or max_tokens != 1
+            or response_schema is not None
+            or not 2 <= len(decision_token_ids) <= 63
+            or len(set(decision_token_ids)) != len(decision_token_ids)
+            or any(type(token) is not int or token < 0 for token in decision_token_ids)
+        ):
+            raise ValueError(
+                "Single-token decisions require a bounded unique native token set"
+            )
+        payload.update(
+            allowed_token_ids=list(decision_token_ids),
+            logprobs=True,
+            top_logprobs=len(decision_token_ids),
+        )
+    write_json(
+        output / "request.json", {"endpoint": base_url, "stage": stage, "body": payload}
+    )
     started = time.monotonic()
-    request = Request(base_url + "/chat/completions", json.dumps(payload).encode(),
-                      {"Content-Type": "application/json"}, method="POST")
+    request = Request(
+        base_url + "/chat/completions",
+        json.dumps(payload).encode(),
+        {"Content-Type": "application/json"},
+        method="POST",
+    )
     try:
         with urlopen(request, timeout=timeout) as response:
             raw = response.read().decode()
@@ -552,28 +766,41 @@ def provider_call(
             raise ValueError("Missing/nonintegral actual provider token usage")
         if usage["total_tokens"] != usage["prompt_tokens"] + usage["completion_tokens"]:
             raise ValueError("Inconsistent provider token accounting")
-        write_json(output / "accounting.json", {
-            "usage": {key: usage[key] for key in USAGE_KEYS}, "calls": 1,
-            "elapsed_seconds": time.monotonic() - started, "model": value.get("model"),
-            "finish_reason": (value.get("choices") or [{}])[0].get("finish_reason"),
-            "valid": True,
-        })
+        write_json(
+            output / "accounting.json",
+            {
+                "usage": {key: usage[key] for key in USAGE_KEYS},
+                "calls": 1,
+                "elapsed_seconds": time.monotonic() - started,
+                "model": value.get("model"),
+                "finish_reason": (value.get("choices") or [{}])[0].get("finish_reason"),
+                "valid": True,
+            },
+        )
         if value.get("model") != model["id"]:
-            raise ValueError("Provider response model differs from exact requested actor")
+            raise ValueError(
+                "Provider response model differs from exact requested actor"
+            )
         content = value["choices"][0]["message"].get("content") or ""
         return str(content).strip(), {key: usage[key] for key in USAGE_KEYS}
     except Exception as error:
         if isinstance(error, HTTPError):
             try:
-                (output / "http_error_body.txt").write_text(error.read().decode(errors="replace"))
+                (output / "http_error_body.txt").write_text(
+                    error.read().decode(errors="replace")
+                )
             finally:
                 error.close()
-        write_json(output / "failure.json", {
-            "exception_type": type(error).__name__,
-            "http_status": error.code if isinstance(error, HTTPError) else None,
-            "elapsed_seconds": time.monotonic() - started, "valid": False,
-            "cost_unknown": not (output / "accounting.json").exists(),
-        })
+        write_json(
+            output / "failure.json",
+            {
+                "exception_type": type(error).__name__,
+                "http_status": error.code if isinstance(error, HTTPError) else None,
+                "elapsed_seconds": time.monotonic() - started,
+                "valid": False,
+                "cost_unknown": not (output / "accounting.json").exists(),
+            },
+        )
         raise
 
 
@@ -582,22 +809,33 @@ UNMETERED_PROVIDER_CALL = provider_call
 
 def tool_problem(observation: str) -> bool:
     """Recognize public command-error feedback, not the projection's XML format flag."""
-    return bool(re.search(
-        r"nothing happens|cannot |can't |not possible|don't understand|invalid action|not a valid",
-        observation, re.IGNORECASE,
-    ))
+    return bool(
+        re.search(
+            r"nothing happens|cannot |can't |not possible|don't understand|invalid action|not a valid",
+            observation,
+            re.IGNORECASE,
+        )
+    )
 
 
 def task_call_ledger(output: Path, attempted_calls: int) -> dict[str, Any]:
-    accounted = [read_json(path) for path in sorted((output / "calls").glob("*/accounting.json"))]
+    accounted = [
+        read_json(path) for path in sorted((output / "calls").glob("*/accounting.json"))
+    ]
     return {
-        "usage": {key: sum(record["usage"][key] for record in accounted) for key in USAGE_KEYS},
-        "calls": attempted_calls, "accounted_calls": len(accounted),
+        "usage": {
+            key: sum(record["usage"][key] for record in accounted) for key in USAGE_KEYS
+        },
+        "calls": attempted_calls,
+        "accounted_calls": len(accounted),
         "cost_complete": len(accounted) == attempted_calls,
     }
 
 
 def cpu_seconds() -> float:
+    if resource is None:
+        # Windows lacks resource; measure own-process CPU time only.
+        return time.process_time()
     own = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
     return own.ru_utime + own.ru_stime + children.ru_utime + children.ru_stime
@@ -619,16 +857,31 @@ def run_episode(job: Mapping[str, Any]) -> dict[str, Any]:
 
         budget, seed = episode_settings(budget, job["alfworld_modular_rsi"])
     row = {
-        "id": item["id"], "group_id": item["group_id"], "gamefile": item["gamefile"],
-        "task_type": item["task_type"], "method": arm, "phase": job["phase"],
-        "seed": seed, "official_success": None, "valid": False, "failure_type": None,
-        "usage": {key: 0 for key in USAGE_KEYS}, "calls": 0, "attempted_calls": 0,
-        "cost_complete": True, "turns": 0, "elapsed_seconds": 0,
-        "cpu_seconds": 0, "environment_step_seconds": 0, "router_model_calls": 0,
-        "model_id": binding["model"]["id"], "model_revision": binding["model"]["revision"],
+        "id": item["id"],
+        "group_id": item["group_id"],
+        "gamefile": item["gamefile"],
+        "task_type": item["task_type"],
+        "method": arm,
+        "phase": job["phase"],
+        "seed": seed,
+        "official_success": None,
+        "valid": False,
+        "failure_type": None,
+        "usage": {key: 0 for key in USAGE_KEYS},
+        "calls": 0,
+        "attempted_calls": 0,
+        "cost_complete": True,
+        "turns": 0,
+        "elapsed_seconds": 0,
+        "cpu_seconds": 0,
+        "environment_step_seconds": 0,
+        "router_model_calls": 0,
+        "model_id": binding["model"]["id"],
+        "model_revision": binding["model"]["revision"],
         "manifest_sha256": manifest["manifest_sha256"],
         "binding_sha256": binding["binding_sha256"],
-        "artifact_dir": str(output), "parent_harness_sha256": job["policy"]["harness_sha256"],
+        "artifact_dir": str(output),
+        "parent_harness_sha256": job["policy"]["harness_sha256"],
         "repair_mode": MODES.get(arm, "KEEP_PARENT"),
         "tool_error_signal_version": TOOL_ERROR_SIGNAL_VERSION,
     }
@@ -648,16 +901,38 @@ def run_episode(job: Mapping[str, Any]) -> dict[str, Any]:
             from scripts.alfworld_jev_runtime import EpisodeDriver
 
             if "jev" in job["policy"] and "local_discriminator" in job["policy"]:
-                raise ValueError("External Jev and local discriminator cannot be combined")
-            if arm in PATCH_ARMS or any(key.startswith(("alfworld_progress", "alfworld_search_frontier",
-                    "alfworld_skill_compaction", "dual_alfworld")) for key in job):
-                raise ValueError("Jev interleaving cannot overlap other harness interventions")
-            protocol = job["policy"].get("local_discriminator", job["policy"].get("jev"))
-            jev_driver = EpisodeDriver(binding=binding, budget=budget, protocol=protocol,
-                                       output=output, seed=seed)
+                raise ValueError(
+                    "External Jev and local discriminator cannot be combined"
+                )
+            if arm in PATCH_ARMS or any(
+                key.startswith(
+                    (
+                        "alfworld_progress",
+                        "alfworld_search_frontier",
+                        "alfworld_skill_compaction",
+                        "dual_alfworld",
+                    )
+                )
+                for key in job
+            ):
+                raise ValueError(
+                    "Jev interleaving cannot overlap other harness interventions"
+                )
+            protocol = job["policy"].get(
+                "local_discriminator", job["policy"].get("jev")
+            )
+            jev_driver = EpisodeDriver(
+                binding=binding,
+                budget=budget,
+                protocol=protocol,
+                output=output,
+                seed=seed,
+            )
             row["decision_backend"] = protocol.get("backend", "cot_jev_interleaved")
         if job.get("dual_alfworld_fact_carryover") and "alfworld_progress" not in job:
-            raise ValueError("Fact carryover requires the unchanged incumbent progress tracker")
+            raise ValueError(
+                "Fact carryover requires the unchanged incumbent progress tracker"
+            )
         os.environ["CUDA_VISIBLE_DEVICES"] = binding["gpu"]["visible_devices"]
         os.environ["ALFWORLD_DATA"] = binding["data_root"]
         os.environ["ALFWORLD_WORKER_START_METHOD"] = "fork"
@@ -665,28 +940,43 @@ def run_episode(job: Mapping[str, Any]) -> dict[str, Any]:
         sys.path.insert(0, str(ROOT / "scripts"))
         from run_alfworld_autosaddler_worker import install_alfworld_unused_expert_guard
         from skillopt.envs.alfworld.rollout import (
-            _build_skill_prompt, _extract_action, build_alfworld_env,
+            _build_skill_prompt,
+            _extract_action,
+            build_alfworld_env,
         )
 
         row["infrastructure_guard"] = install_alfworld_unused_expert_guard()
         if arm in PATCH_ARMS:
-            from harnessmm.learning.counterfactual_repair import RepairMode, RepairSession, parse_patch
+            from harnessmm.learning.counterfactual_repair import (
+                RepairMode,
+                RepairSession,
+                parse_patch,
+            )
 
             patch = parse_patch(read_json(study / "proposal/patch.json"))
             session = RepairSession(
-                patch, mode=RepairMode(MODES[arm]), task_id=item["id"],
+                patch,
+                mode=RepairMode(MODES[arm]),
+                task_id=item["id"],
                 expected_parent_sha256=job["policy"]["harness_sha256"],
-                seed=budget["seed"], random_window=budget["random_window"],
+                seed=budget["seed"],
+                random_window=budget["random_window"],
             )
         eval_dataset, is_train = alfworld_environment_mode(manifest)
         row["alfworld_environment_mode"] = eval_dataset
         env = build_alfworld_env(1, eval_dataset, seed, is_train, [item["gamefile"]])
         obs, infos = env.reset({})
-        if job.get("verify_native_interface") or job.get("dual_alfworld_verify_native_interface"):
+        if job.get("verify_native_interface") or job.get(
+            "dual_alfworld_verify_native_interface"
+        ):
             if not str(infos[0].get("extra.gamefile", "")).endswith(item["gamefile"]):
-                raise ValueError("Dual ALFWorld reset changed the frozen native gamefile")
+                raise ValueError(
+                    "Dual ALFWorld reset changed the frozen native gamefile"
+                )
             if not is_train and "extra.expert_plan" in infos[0]:
-                raise ValueError("Training-only expert plan leaked into official evaluation")
+                raise ValueError(
+                    "Training-only expert plan leaked into official evaluation"
+                )
         initial = obs["anchor"][0]
         row["task_description"] = initial.split("Your task is to: ", 1)[-1].strip()
         write_json(output / "initial_observation.json", {"observation": initial})
@@ -697,9 +987,14 @@ def run_episode(job: Mapping[str, Any]) -> dict[str, Any]:
                 raise ValueError("Frontier and legacy repair sessions cannot overlap")
             frontier = job["alfworld_search_frontier"]
             session = SearchFrontierSession(
-                read_json(Path(frontier["patch_path"])), mode=frontier["mode"], task_id=item["id"],
-                expected_parent_sha256=job["policy"]["harness_sha256"], seed=budget["seed"],
-                task_text=row["task_description"], initial_observation=initial, config=frontier["config"],
+                read_json(Path(frontier["patch_path"])),
+                mode=frontier["mode"],
+                task_id=item["id"],
+                expected_parent_sha256=job["policy"]["harness_sha256"],
+                seed=budget["seed"],
+                task_text=row["task_description"],
+                initial_observation=initial,
+                config=frontier["config"],
             )
             progress_session = frontier_session = True
             row["repair_mode"] = frontier["mode"]
@@ -716,9 +1011,13 @@ def run_episode(job: Mapping[str, Any]) -> dict[str, Any]:
                     raise ValueError("Unknown dual ALFWorld fact-carryover version")
                 progress_class = FactCarryoverSession
             session = progress_class(
-                read_json(Path(progress["patch_path"])), mode=progress["mode"], task_id=item["id"],
+                read_json(Path(progress["patch_path"])),
+                mode=progress["mode"],
+                task_id=item["id"],
                 expected_parent_sha256=job["policy"]["harness_sha256"],
-                seed=budget["seed"], task_text=row["task_description"], initial_observation=initial,
+                seed=budget["seed"],
+                task_text=row["task_description"],
+                initial_observation=initial,
                 config=progress["config"],
             )
             progress_session = True
@@ -728,17 +1027,26 @@ def run_episode(job: Mapping[str, Any]) -> dict[str, Any]:
         if job.get("dual_alfworld_policy_capsule"):
             from dual_alfworld_capsule import VERSION, compact_policy
 
-            if job["dual_alfworld_policy_capsule"] != VERSION or job.get("alfworld_skill_compaction"):
+            if job["dual_alfworld_policy_capsule"] != VERSION or job.get(
+                "alfworld_skill_compaction"
+            ):
                 raise ValueError("Unknown or overlapping dual ALFWorld policy capsule")
             skill, record = compact_policy(skill, row["task_description"])
             row["dual_alfworld_policy_capsule"] = record
             write_json(output / "dual_alfworld_policy_capsule.json", record)
         if job.get("alfworld_skill_compaction"):
-            from alfworld_skill_compaction import VERSION, compilation_record, compile_skill
+            from alfworld_skill_compaction import (
+                VERSION,
+                compilation_record,
+                compile_skill,
+            )
             from alfworld_extractive_compaction import VERSION as EXTRACTIVE_VERSION
 
             if job["alfworld_skill_compaction"] == EXTRACTIVE_VERSION:
-                from alfworld_extractive_compaction import compilation_record, compile_skill
+                from alfworld_extractive_compaction import (
+                    compilation_record,
+                    compile_skill,
+                )
             elif job["alfworld_skill_compaction"] != VERSION:
                 raise ValueError("Unknown ALFWorld skill-compaction version")
             compiled = compile_skill(skill, row["task_description"])
@@ -754,12 +1062,16 @@ def run_episode(job: Mapping[str, Any]) -> dict[str, Any]:
             if session is not None:
                 if frontier_session:
                     decision = session.before_actor(
-                        turn_index=turn, remaining_steps=budget["max_steps"] - turn,
-                        public_prompt=obs["text"][0], stage="EXECUTE",
+                        turn_index=turn,
+                        remaining_steps=budget["max_steps"] - turn,
+                        public_prompt=obs["text"][0],
+                        stage="EXECUTE",
                     )
                 else:
                     decision = session.before_actor(
-                        turn_index=turn, remaining_steps=budget["max_steps"] - turn, stage="EXECUTE",
+                        turn_index=turn,
+                        remaining_steps=budget["max_steps"] - turn,
+                        stage="EXECUTE",
                     )
                 if decision.message:
                     prompt += "\n\n" + decision.message
@@ -771,46 +1083,92 @@ def run_episode(job: Mapping[str, Any]) -> dict[str, Any]:
                 native_commands = None
                 if job.get("dual_alfworld_verify_native_interface"):
                     native_commands = [
-                        command for command in env.envs.get_admissible_commands[0] if command != "help"
+                        command
+                        for command in env.envs.get_admissible_commands[0]
+                        if command != "help"
                     ]
                     block = "\n ".join(f"'{command}'" for command in native_commands)
                     marker = "Your admissible actions of the current situation are: ["
-                    if (marker not in obs["text"][0]
-                            or obs["text"][0].rsplit(marker, 1)[1].split("].", 1)[0] != block):
-                        raise ValueError("Native actor-visible admissible commands differ from environment API")
-                write_json(output / "native_inputs" / f"{turn:03d}.json", {
-                    "native_text": obs["text"][0],
-                    "native_text_sha256": hashlib.sha256(obs["text"][0].encode()).hexdigest(),
-                    "skill_prompt": skill_prompt,
-                    "appended_message": decision.message if decision is not None else None,
-                    "composed_prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
-                    "native_input_truncated": False,
-                    "native_admissible_commands": native_commands,
-                })
+                    if (
+                        marker not in obs["text"][0]
+                        or obs["text"][0].rsplit(marker, 1)[1].split("].", 1)[0]
+                        != block
+                    ):
+                        raise ValueError(
+                            "Native actor-visible admissible commands differ from environment API"
+                        )
+                write_json(
+                    output / "native_inputs" / f"{turn:03d}.json",
+                    {
+                        "native_text": obs["text"][0],
+                        "native_text_sha256": hashlib.sha256(
+                            obs["text"][0].encode()
+                        ).hexdigest(),
+                        "skill_prompt": skill_prompt,
+                        "appended_message": decision.message
+                        if decision is not None
+                        else None,
+                        "composed_prompt_sha256": hashlib.sha256(
+                            prompt.encode()
+                        ).hexdigest(),
+                        "native_input_truncated": False,
+                        "native_admissible_commands": native_commands,
+                    },
+                )
             hybrid_decision = None
             if jev_driver is not None:
-                native_commands = [command for command in env.envs.get_admissible_commands[0] if command != "help"]
+                native_commands = [
+                    command
+                    for command in env.envs.get_admissible_commands[0]
+                    if command != "help"
+                ]
                 block = "\n ".join(f"'{command}'" for command in native_commands)
                 marker = "Your admissible actions of the current situation are: ["
-                if marker not in obs["text"][0] or obs["text"][0].rsplit(marker, 1)[1].split("].", 1)[0] != block:
-                    raise ValueError("Jev options differ from the original public admissible-command list")
-                hybrid = jev_driver.step(turn=turn, task=row["task_description"], prompt=prompt,
-                    skill=skill, observation=str(obs["anchor"][0]),
-                    actions=native_commands, history=[{"action": step["action"], "observation": step["observation"]}
-                                                       for step in conversation])
-                response, usage, hybrid_decision = hybrid["text"], hybrid["usage"], hybrid["decision"]
-                actual_calls = (hybrid_decision["cot_calls"] + hybrid_decision["jev_calls"]
-                                + hybrid_decision.get("local_calls", 0))
+                if (
+                    marker not in obs["text"][0]
+                    or obs["text"][0].rsplit(marker, 1)[1].split("].", 1)[0] != block
+                ):
+                    raise ValueError(
+                        "Jev options differ from the original public admissible-command list"
+                    )
+                hybrid = jev_driver.step(
+                    turn=turn,
+                    task=row["task_description"],
+                    prompt=prompt,
+                    skill=skill,
+                    observation=str(obs["anchor"][0]),
+                    actions=native_commands,
+                    history=[
+                        {"action": step["action"], "observation": step["observation"]}
+                        for step in conversation
+                    ],
+                )
+                response, usage, hybrid_decision = (
+                    hybrid["text"],
+                    hybrid["usage"],
+                    hybrid["decision"],
+                )
+                actual_calls = (
+                    hybrid_decision["cot_calls"]
+                    + hybrid_decision["jev_calls"]
+                    + hybrid_decision.get("local_calls", 0)
+                )
                 row["attempted_calls"] += actual_calls
                 row["calls"] += actual_calls
             else:
                 row["attempted_calls"] += 1
                 response, usage = provider_call(
-                    binding, endpoint_index=job["endpoint_index"],
-                    messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
-                    max_tokens=budget["max_completion_tokens"], seed=seed,
+                    binding,
+                    endpoint_index=job["endpoint_index"],
+                    messages=[
+                        {"role": "system", "content": SYSTEM},
+                        {"role": "user", "content": prompt},
+                    ],
+                    max_tokens=budget["max_completion_tokens"],
+                    seed=seed,
                     output=output / "calls" / f"{turn:03d}",
-                    timeout=budget["request_timeout_seconds"], stage="actor",
+                    timeout=budget["request_timeout_seconds"],
+                    stage="actor",
                 )
                 row["calls"] += 1
             for key in USAGE_KEYS:
@@ -829,54 +1187,79 @@ def run_episode(job: Mapping[str, Any]) -> dict[str, Any]:
             environment_command_error = tool_problem(feedback)
             if session is not None:
                 session.observe(
-                    action or "<empty-action>", feedback,
+                    action or "<empty-action>",
+                    feedback,
                     tool_error=environment_command_error,
                 )
             done = bool(dones[0])
             won = bool(infos[0].get("won", False)) if done else False
-            conversation.append({
-                "turn": turn, "action": action, "model_response": actor_response,
-                "observation": feedback,
-                "projection_format_valid": projection_format_valid,
-                "environment_command_error": environment_command_error,
-                "done": done,
-                "official_won": won, "usage": usage,
-                "repair": decision.trace if decision is not None else None,
-            })
+            conversation.append(
+                {
+                    "turn": turn,
+                    "action": action,
+                    "model_response": actor_response,
+                    "observation": feedback,
+                    "projection_format_valid": projection_format_valid,
+                    "environment_command_error": environment_command_error,
+                    "done": done,
+                    "official_won": won,
+                    "usage": usage,
+                    "repair": decision.trace if decision is not None else None,
+                }
+            )
             if hybrid_decision is not None:
                 conversation[-1]["hybrid_decision"] = hybrid_decision
                 conversation[-1]["response_kind"] = (
-                    "native_action_wrapper_not_generated_cot" if hybrid_decision["route"] in ("jev", "local", "deterministic") else "cot_model_response"
+                    "native_action_wrapper_not_generated_cot"
+                    if hybrid_decision["route"] in ("jev", "local", "deterministic")
+                    else "cot_model_response"
                 )
             row["turns"] = turn + 1
             write_json(output / "conversation.json", conversation)
             if done:
                 break
-        row.update(valid=True, official_success=int(won),
-                   outcome_type="official_episode_success",
-                   stop_reason="environment_done" if done else "common_step_cap",
-                   hard=int(won), agent_ok=True)
+        row.update(
+            valid=True,
+            official_success=int(won),
+            outcome_type="official_episode_success",
+            stop_reason="environment_done" if done else "common_step_cap",
+            hard=int(won),
+            agent_ok=True,
+        )
     except Exception as error:
         row["failure_type"] = type(error).__name__
         row["failure_message"] = str(error)[:800]
         row["cost_complete"] = row["attempted_calls"] == row["calls"]
         row["outcome_type"] = "infrastructure_invalid"
         row["agent_ok"] = False
-        write_json(output / "failure.json", {
-            "type": type(error).__name__, "message": str(error)[:800],
-            "turn": row["turns"], "attempted_calls": row["attempted_calls"],
-        })
+        write_json(
+            output / "failure.json",
+            {
+                "type": type(error).__name__,
+                "message": str(error)[:800],
+                "turn": row["turns"],
+                "attempted_calls": row["attempted_calls"],
+            },
+        )
     finally:
         if env is not None:
             try:
                 env.envs.close()
             except Exception as error:
-                write_json(output / "close_failure.json", {"type": type(error).__name__})
+                write_json(
+                    output / "close_failure.json", {"type": type(error).__name__}
+                )
         if session is not None:
             write_json(output / "repair_trace.json", session.traces)
             if progress_session:
-                write_json(output / "public_progress.json", session.public_progress_snapshot())
-        row.update(jev_driver.ledger() if jev_driver is not None else task_call_ledger(output, row["attempted_calls"]))
+                write_json(
+                    output / "public_progress.json", session.public_progress_snapshot()
+                )
+        row.update(
+            jev_driver.ledger()
+            if jev_driver is not None
+            else task_call_ledger(output, row["attempted_calls"])
+        )
         row["elapsed_seconds"] = time.monotonic() - started
         row["cpu_seconds"] = cpu_seconds() - cpu_started
         row["tool_calls"] = row["turns"]
@@ -889,16 +1272,23 @@ def arm_summary(rows: Sequence[Mapping[str, Any]], total: int) -> dict[str, Any]
     successes = sum(row["official_success"] for row in valid)
     complete = len(valid) == total
     return {
-        "tasks": total, "completed_cells": len(rows), "valid_tasks": len(valid),
-        "invalid_tasks": len(rows) - len(valid), "successes_observed_valid": successes,
+        "tasks": total,
+        "completed_cells": len(rows),
+        "valid_tasks": len(valid),
+        "invalid_tasks": len(rows) - len(valid),
+        "successes_observed_valid": successes,
         "successes": successes if complete else None,
         "official_success_rate": successes / total if complete else None,
         "coverage": len(valid) / total,
-        "all_task_success_bounds": [successes / total, (successes + total - len(valid)) / total],
+        "all_task_success_bounds": [
+            successes / total,
+            (successes + total - len(valid)) / total,
+        ],
         "usage": {key: sum(row["usage"][key] for row in rows) for key in USAGE_KEYS},
         "calls": sum(row["calls"] for row in rows),
         "attempted_calls": sum(row["attempted_calls"] for row in rows),
-        "cost_complete": len(rows) == total and all(row["cost_complete"] for row in rows),
+        "cost_complete": len(rows) == total
+        and all(row["cost_complete"] for row in rows),
         "elapsed_seconds_sum": sum(row["elapsed_seconds"] for row in rows),
         "cpu_seconds_sum": sum(row.get("cpu_seconds", 0) for row in rows),
         "tool_calls": sum(row.get("tool_calls", 0) for row in rows),
@@ -907,11 +1297,20 @@ def arm_summary(rows: Sequence[Mapping[str, Any]], total: int) -> dict[str, Any]
 
 
 def choose_parent(summaries: Mapping[str, Mapping[str, Any]]) -> str:
-    if set(summaries) != set(BASELINES) or not all(s["valid_for_selection"] for s in summaries.values()):
-        raise ValueError("Parent selection requires every frozen baseline and task, with complete costs")
-    return min(BASELINES, key=lambda arm: (
-        -summaries[arm]["successes"], summaries[arm]["usage"]["total_tokens"], arm,
-    ))
+    if set(summaries) != set(BASELINES) or not all(
+        s["valid_for_selection"] for s in summaries.values()
+    ):
+        raise ValueError(
+            "Parent selection requires every frozen baseline and task, with complete costs"
+        )
+    return min(
+        BASELINES,
+        key=lambda arm: (
+            -summaries[arm]["successes"],
+            summaries[arm]["usage"]["total_tokens"],
+            arm,
+        ),
+    )
 
 
 def compile_choice(summaries: Mapping[str, Mapping[str, Any]], parent: str) -> str:
@@ -921,7 +1320,9 @@ def compile_choice(summaries: Mapping[str, Mapping[str, Any]], parent: str) -> s
     static = summaries["static_patch"]
     conditional = summaries["conditional_patch"]
     random = summaries["random_time"]
-    if (conditional["successes"] > max(keep["successes"], static["successes"], random["successes"])):
+    if conditional["successes"] > max(
+        keep["successes"], static["successes"], random["successes"]
+    ):
         return "CONDITIONAL_PATCH"
     if static["successes"] > keep["successes"] or (
         static["successes"] == keep["successes"]
@@ -940,7 +1341,11 @@ def run(args: argparse.Namespace) -> int:
     target = study / phase
     target.mkdir(exist_ok=False)
     split_name = "evaluation" if phase == "evaluation" else "discovery"
-    items = [item for item in manifest["task_inventory"] if item["id"] in manifest["split"][split_name]]
+    items = [
+        item
+        for item in manifest["task_inventory"]
+        if item["id"] in manifest["split"][split_name]
+    ]
     policies = {
         arm: {**policy, "harness_sha256": binding["harness_hashes"][arm]}
         for arm, policy in manifest["baselines"].items()
@@ -953,20 +1358,43 @@ def run(args: argparse.Namespace) -> int:
             raise ValueError("A frozen new served-LLM patch is required")
         for arm in PATCH_ARMS:
             policies[arm] = policies[parent]
-        arms = list(PATCH_ARMS) if phase == "discovery_patches" else [*BASELINES, *PATCH_ARMS]
+        arms = (
+            list(PATCH_ARMS)
+            if phase == "discovery_patches"
+            else [*BASELINES, *PATCH_ARMS]
+        )
         if phase == "evaluation" and not (study / "compiler.json").is_file():
-            raise ValueError("Discovery compiler choice must be frozen before evaluation")
+            raise ValueError(
+                "Discovery compiler choice must be frozen before evaluation"
+            )
     jobs = [
-        {"study": str(study), "phase": phase, "arm": arm, "item": item,
-         "policy": policies[arm], "endpoint_index": int(digest([item["id"], arm])[:7], 16)}
-        for item in items for arm in arms
+        {
+            "study": str(study),
+            "phase": phase,
+            "arm": arm,
+            "item": item,
+            "policy": policies[arm],
+            "endpoint_index": int(digest([item["id"], arm])[:7], 16),
+        }
+        for item in items
+        for arm in arms
     ]
-    jobs.sort(key=lambda job: digest([manifest["budget"]["seed"], phase, job["item"]["id"], job["arm"]]))
-    write_json(target / "frozen_schedule.json", {
-        "created_at": now(), "command": sys.argv, "workers": args.workers,
-        "manifest_sha256": manifest["manifest_sha256"], "binding_sha256": binding["binding_sha256"],
-        "cells": [{"id": job["item"]["id"], "arm": job["arm"]} for job in jobs],
-    })
+    jobs.sort(
+        key=lambda job: digest(
+            [manifest["budget"]["seed"], phase, job["item"]["id"], job["arm"]]
+        )
+    )
+    write_json(
+        target / "frozen_schedule.json",
+        {
+            "created_at": now(),
+            "command": sys.argv,
+            "workers": args.workers,
+            "manifest_sha256": manifest["manifest_sha256"],
+            "binding_sha256": binding["binding_sha256"],
+            "cells": [{"id": job["item"]["id"], "arm": job["arm"]} for job in jobs],
+        },
+    )
     rows = []
     with ProcessPoolExecutor(max_workers=args.workers) as executor:
         futures = {executor.submit(run_episode, job): job for job in jobs}
@@ -975,34 +1403,74 @@ def run(args: argparse.Namespace) -> int:
             try:
                 row = future.result()
             except Exception as error:
-                write_json(target / f"worker_failure-{digest([job['arm'], job['item']['id']])[:16]}.json",
-                           {"task_id": job["item"]["id"], "arm": job["arm"],
-                            "type": type(error).__name__, "message": str(error)[:500]})
+                write_json(
+                    target
+                    / f"worker_failure-{digest([job['arm'], job['item']['id']])[:16]}.json",
+                    {
+                        "task_id": job["item"]["id"],
+                        "arm": job["arm"],
+                        "type": type(error).__name__,
+                        "message": str(error)[:500],
+                    },
+                )
                 row = {
-                    "id": job["item"]["id"], "group_id": job["item"]["group_id"],
-                    "gamefile": job["item"]["gamefile"], "method": job["arm"], "phase": phase,
-                    "valid": False, "official_success": None, "outcome_type": "infrastructure_invalid",
-                    "failure_type": type(error).__name__, "failure_message": str(error)[:500],
-                    "usage": dict.fromkeys(USAGE_KEYS, 0), "calls": 0, "attempted_calls": 0,
-                    "cost_complete": False, "call_count_unknown": True, "elapsed_seconds": 0,
-                    "model_id": binding["model"]["id"], "model_revision": binding["model"]["revision"],
+                    "id": job["item"]["id"],
+                    "group_id": job["item"]["group_id"],
+                    "gamefile": job["item"]["gamefile"],
+                    "method": job["arm"],
+                    "phase": phase,
+                    "valid": False,
+                    "official_success": None,
+                    "outcome_type": "infrastructure_invalid",
+                    "failure_type": type(error).__name__,
+                    "failure_message": str(error)[:500],
+                    "usage": dict.fromkeys(USAGE_KEYS, 0),
+                    "calls": 0,
+                    "attempted_calls": 0,
+                    "cost_complete": False,
+                    "call_count_unknown": True,
+                    "elapsed_seconds": 0,
+                    "model_id": binding["model"]["id"],
+                    "model_revision": binding["model"]["revision"],
                 }
             rows.append(row)
-            write_json(target / "heartbeat.json", {
-                "at": now(), "completed": len(rows), "total": len(jobs),
-                "valid": sum(row["valid"] for row in rows),
-            })
-            print(json.dumps({"phase": phase, "completed": len(rows), "total": len(jobs),
-                              "method": row["method"], "id": row["id"],
-                              "valid": row["valid"], "success": row["official_success"]}), flush=True)
+            write_json(
+                target / "heartbeat.json",
+                {
+                    "at": now(),
+                    "completed": len(rows),
+                    "total": len(jobs),
+                    "valid": sum(row["valid"] for row in rows),
+                },
+            )
+            print(
+                json.dumps(
+                    {
+                        "phase": phase,
+                        "completed": len(rows),
+                        "total": len(jobs),
+                        "method": row["method"],
+                        "id": row["id"],
+                        "valid": row["valid"],
+                        "success": row["official_success"],
+                    }
+                ),
+                flush=True,
+            )
     summaries = {
-        arm: arm_summary([row for row in rows if row["method"] == arm], len(items)) for arm in arms
+        arm: arm_summary([row for row in rows if row["method"] == arm], len(items))
+        for arm in arms
     }
     result = {
-        "schema_version": SCHEMA, "phase": phase, "exposure": EXPOSURE,
-        "completed_at": now(), "task_ids": [item["id"] for item in items],
-        "model": binding["model"], "manifest_sha256": manifest["manifest_sha256"],
-        "binding_sha256": binding["binding_sha256"], "summaries": summaries,
+        "schema_version": SCHEMA,
+        "phase": phase,
+        "exposure": EXPOSURE,
+        "completed_at": now(),
+        "task_ids": [item["id"] for item in items],
+        "model": binding["model"],
+        "manifest_sha256": manifest["manifest_sha256"],
+        "binding_sha256": binding["binding_sha256"],
+        "summaries": summaries,
         "rows": sorted(rows, key=lambda row: (row["method"], row["id"])),
     }
     write_json(target / "result.json", result)
@@ -1011,23 +1479,41 @@ def run(args: argparse.Namespace) -> int:
             parent = choose_parent(summaries)
         except ValueError:
             return 2
-        write_json(study / "parent_selection.json", {
-            "selected_at": now(), "selected_parent": parent,
-            "parent_harness_sha256": policies[parent]["harness_sha256"],
-            "rule": manifest["selection_rules"]["parent"],
-            "discovery_result_sha256": file_hash(target / "result.json"),
-            "selection_history": summaries, "evaluation_opened": False,
-        })
+        write_json(
+            study / "parent_selection.json",
+            {
+                "selected_at": now(),
+                "selected_parent": parent,
+                "parent_harness_sha256": policies[parent]["harness_sha256"],
+                "rule": manifest["selection_rules"]["parent"],
+                "discovery_result_sha256": file_hash(target / "result.json"),
+                "selection_history": summaries,
+                "evaluation_opened": False,
+            },
+        )
     elif phase == "discovery_patches":
-        baseline_summaries = read_json(study / "discovery_baselines/result.json")["summaries"]
+        baseline_summaries = read_json(study / "discovery_baselines/result.json")[
+            "summaries"
+        ]
         summaries.update(baseline_summaries)
-        write_json(study / "compiler.json", {
-            "compiled_at": now(), "mode": compile_choice(summaries, parent),
-            "parent": parent, "patch_sha256": file_hash(study / "proposal/patch.json"),
-            "rule": manifest["selection_rules"]["compiler"], "selection_history": summaries,
-            "evaluation_opened": False, "claim": "Development-selected pilot policy, not a certificate",
-        })
-    return 0 if all(summary["valid_for_selection"] for summary in summaries.values()) else 2
+        write_json(
+            study / "compiler.json",
+            {
+                "compiled_at": now(),
+                "mode": compile_choice(summaries, parent),
+                "parent": parent,
+                "patch_sha256": file_hash(study / "proposal/patch.json"),
+                "rule": manifest["selection_rules"]["compiler"],
+                "selection_history": summaries,
+                "evaluation_opened": False,
+                "claim": "Development-selected pilot policy, not a certificate",
+            },
+        )
+    return (
+        0
+        if all(summary["valid_for_selection"] for summary in summaries.values())
+        else 2
+    )
 
 
 def campaign(args: argparse.Namespace) -> int:
@@ -1048,7 +1534,7 @@ def extract_json_object(content: str) -> dict[str, Any]:
     decoder = json.JSONDecoder()
     for match in re.finditer(r"\{", cleaned):
         try:
-            result, _ = decoder.raw_decode(cleaned[match.start():])
+            result, _ = decoder.raw_decode(cleaned[match.start() :])
             if isinstance(result, dict):
                 return result
         except json.JSONDecodeError:
@@ -1067,7 +1553,8 @@ def propose(args: argparse.Namespace) -> int:
     output.mkdir(exist_ok=False)
     discovery = read_json(study / "discovery_baselines/result.json")
     failures = [
-        row for row in discovery["rows"]
+        row
+        for row in discovery["rows"]
         if row["method"] == parent and row["valid"] and row["official_success"] == 0
     ]
     failures.sort(key=lambda row: digest([manifest["budget"]["seed"], row["id"]]))
@@ -1075,22 +1562,35 @@ def propose(args: argparse.Namespace) -> int:
     for row in failures[:6]:
         conversation = read_json(Path(row["artifact_dir"]) / "conversation.json")
         public_steps = [
-            {key: step[key] for key in (
-                "turn", "action", "observation",
-                "projection_format_valid", "environment_command_error",
-            )}
+            {
+                key: step[key]
+                for key in (
+                    "turn",
+                    "action",
+                    "observation",
+                    "projection_format_valid",
+                    "environment_command_error",
+                )
+            }
             for step in conversation
         ]
         for step in public_steps:
             step["observation"] = step["observation"][:600]
-        packets.append({
-            "task_description": row["task_description"],
-            "first_steps": public_steps[:4], "last_steps": public_steps[-8:],
-        })
-    write_json(output / "discovery_public_packets.json", {
-        "discovery_ids": [row["id"] for row in failures[:6]], "packets": packets,
-        "selection": "Hash-ranked selected-parent discovery failures; no evaluation traces/outcomes",
-    })
+        packets.append(
+            {
+                "task_description": row["task_description"],
+                "first_steps": public_steps[:4],
+                "last_steps": public_steps[-8:],
+            }
+        )
+    write_json(
+        output / "discovery_public_packets.json",
+        {
+            "discovery_ids": [row["id"] for row in failures[:6]],
+            "packets": packets,
+            "selection": "Hash-ranked selected-parent discovery failures; no evaluation traces/outcomes",
+        },
+    )
     policy = manifest["baselines"][parent]
     instructions = (
         "Propose exactly ONE genuinely NEW generic recovery-memory directive for an ALFWorld actor. "
@@ -1105,22 +1605,38 @@ def propose(args: argparse.Namespace) -> int:
         "trigger_kind (any_problem/tool_error/stagnation/repeat), minimum_count (1..3), and rationale. "
         "No additional candidates. If evidence is weak still provide a diagnostic generic hypothesis "
         "and explicitly say evidence is weak.\n\n"
-        + json.dumps({"parent_skills": policy["skills"], "public_discovery_failures": packets},
-                     ensure_ascii=False)
+        + json.dumps(
+            {"parent_skills": policy["skills"], "public_discovery_failures": packets},
+            ensure_ascii=False,
+        )
     )
     budget = manifest["budget"]
     content, usage = provider_call(
-        binding, endpoint_index=0,
-        messages=[{"role": "system", "content": "You synthesize bounded, outcome-blind harness repairs."},
-                  {"role": "user", "content": instructions}],
-        max_tokens=budget["proposer_max_completion_tokens"], seed=budget["seed"],
-        output=output / "llm_call", timeout=budget["request_timeout_seconds"], stage="proposer",
+        binding,
+        endpoint_index=0,
+        messages=[
+            {
+                "role": "system",
+                "content": "You synthesize bounded, outcome-blind harness repairs.",
+            },
+            {"role": "user", "content": instructions},
+        ],
+        max_tokens=budget["proposer_max_completion_tokens"],
+        seed=budget["seed"],
+        output=output / "llm_call",
+        timeout=budget["request_timeout_seconds"],
+        stage="proposer",
     )
     proposal = extract_json_object(content)
     directive = str(proposal["directive"]).strip()
-    if (not directive or len(directive) > 1800 or
-            any(directive in text for text in policy["skills"].values()) or
-            re.search(r"FloorPlan\d|trial_T\d|set-edit-confirmation:|game\.tw-pddl", directive)):
+    if (
+        not directive
+        or len(directive) > 1800
+        or any(directive in text for text in policy["skills"].values())
+        or re.search(
+            r"FloorPlan\d|trial_T\d|set-edit-confirmation:|game\.tw-pddl", directive
+        )
+    ):
         raise ValueError("Proposed directive violates novelty/identity contract")
     minimum = proposal.get("minimum_count")
     if type(minimum) is not int or not 1 <= minimum <= 3:
@@ -1129,18 +1645,29 @@ def propose(args: argparse.Namespace) -> int:
         "schema_version": "phiagent-counterfactual-repair-patch/v1",
         "patch_id": "alfworld-discovery-new-recovery-v1",
         "parent_harness_sha256": parent_record["parent_harness_sha256"],
-        "component": "recovery_memory", "operation": "ADD", "directive": directive,
+        "component": "recovery_memory",
+        "operation": "ADD",
+        "directive": directive,
         "trigger": {"kind": proposal["trigger_kind"], "minimum_count": minimum},
-        "memory_characters": budget["memory_characters"], "max_entries": budget["max_entries"],
+        "memory_characters": budget["memory_characters"],
+        "max_entries": budget["max_entries"],
     }
     parse_patch(patch)
     write_json(output / "patch.json", patch)
-    write_json(output / "selection.json", {
-        "at": now(), "candidate_count": 1, "usage": usage, "calls": 1,
-        "parent": parent, "rationale": proposal.get("rationale"),
-        "discovery_failed_tasks": len(failures), "evaluation_opened": False,
-        "status": "FROZEN_NEW_DIAGNOSTIC_HYPOTHESIS_NOT_VALIDATED",
-    })
+    write_json(
+        output / "selection.json",
+        {
+            "at": now(),
+            "candidate_count": 1,
+            "usage": usage,
+            "calls": 1,
+            "parent": parent,
+            "rationale": proposal.get("rationale"),
+            "discovery_failed_tasks": len(failures),
+            "evaluation_opened": False,
+            "status": "FROZEN_NEW_DIAGNOSTIC_HYPOTHESIS_NOT_VALIDATED",
+        },
+    )
     print(json.dumps({"status": "NEW_PATCH_FROZEN", "parent": parent, "usage": usage}))
     return 0
 
@@ -1153,37 +1680,67 @@ def summarize(args: argparse.Namespace) -> int:
     for phase in ("discovery_baselines", "discovery_patches", "evaluation"):
         if (study / phase / "result.json").is_file():
             phases[phase] = read_json(study / phase / "result.json")
-    parent = read_json(study / "parent_selection.json") if (study / "parent_selection.json").is_file() else None
-    compiler = read_json(study / "compiler.json") if (study / "compiler.json").is_file() else None
+    parent = (
+        read_json(study / "parent_selection.json")
+        if (study / "parent_selection.json").is_file()
+        else None
+    )
+    compiler = (
+        read_json(study / "compiler.json")
+        if (study / "compiler.json").is_file()
+        else None
+    )
     aliases = {}
     if parent:
         aliases["strong_parent"] = parent["selected_parent"]
     if compiler:
         aliases["compiled_choice"] = {
-            "KEEP_PARENT": parent["selected_parent"], "STATIC_PATCH": "static_patch",
+            "KEEP_PARENT": parent["selected_parent"],
+            "STATIC_PATCH": "static_patch",
             "CONDITIONAL_PATCH": "conditional_patch",
         }[compiler["mode"]]
     summary = {
-        "schema_version": SCHEMA, "created_at": now(), "benchmark": "ALFWorld",
-        "exposure": EXPOSURE, "scientific_status": "UNVALIDATED_DEVELOPMENT_PILOT",
-        "metric": manifest["metric"], "task_inventory": manifest["task_inventory"],
-        "split": manifest["split"], "model": binding["model"], "phases": phases,
+        "schema_version": SCHEMA,
+        "created_at": now(),
+        "benchmark": "ALFWorld",
+        "exposure": EXPOSURE,
+        "scientific_status": "UNVALIDATED_DEVELOPMENT_PILOT",
+        "metric": manifest["metric"],
+        "task_inventory": manifest["task_inventory"],
+        "split": manifest["split"],
+        "model": binding["model"],
+        "phases": phases,
         "method_identity": {
-            arm: {"label": record["label"], "policy_sha256": record["harness_sha256"],
-                  "bound_harness_sha256": binding["harness_hashes"][arm]}
+            arm: {
+                "label": record["label"],
+                "policy_sha256": record["harness_sha256"],
+                "bound_harness_sha256": binding["harness_hashes"][arm],
+            }
             for arm, record in manifest["baselines"].items()
         },
-        "aliases": aliases, "alias_semantics": "Same frozen policy and same cells, not additional runs",
-        "compiler": compiler, "parent_selection": parent,
+        "aliases": aliases,
+        "alias_semantics": "Same frozen policy and same cells, not additional runs",
+        "compiler": compiler,
+        "parent_selection": parent,
         "identity_boundary": manifest["identity_boundary"],
-        "artifacts": {"study_dir": str(study), "manifest_sha256": manifest["manifest_sha256"],
-                      "binding_sha256": binding["binding_sha256"]},
-        "proposer": read_json(study / "proposal/selection.json") if (study / "proposal/selection.json").is_file() else None,
+        "artifacts": {
+            "study_dir": str(study),
+            "manifest_sha256": manifest["manifest_sha256"],
+            "binding_sha256": binding["binding_sha256"],
+        },
+        "proposer": read_json(study / "proposal/selection.json")
+        if (study / "proposal/selection.json").is_file()
+        else None,
         "statistics_unit": "Paired complete task; cluster/resample at group_id (floorplan)",
-        "same_prefix_causal_branching": False, "official_valid_unseen_calls": 0,
+        "same_prefix_causal_branching": False,
+        "official_valid_unseen_calls": 0,
     }
     write_json(study / "SUMMARY.json", summary)
-    print(json.dumps({"status": "SUMMARY_SAVED", "phases": list(phases), "aliases": aliases}))
+    print(
+        json.dumps(
+            {"status": "SUMMARY_SAVED", "phases": list(phases), "aliases": aliases}
+        )
+    )
     return 0
 
 
@@ -1213,7 +1770,11 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument("--authorized-hostname", required=True)
     execution = commands.add_parser("run")
     execution.add_argument("--study-dir", type=Path, required=True)
-    execution.add_argument("--phase", choices=("discovery_baselines", "discovery_patches", "evaluation"), required=True)
+    execution.add_argument(
+        "--phase",
+        choices=("discovery_baselines", "discovery_patches", "evaluation"),
+        required=True,
+    )
     execution.add_argument("--workers", type=int, default=12)
     complete = commands.add_parser("campaign")
     complete.add_argument("--study-dir", type=Path, required=True)
@@ -1226,9 +1787,15 @@ def parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = parser().parse_args()
-    return {"freeze": freeze, "runtime-check": runtime_check, "bind": bind, "run": run,
-            "campaign": campaign, "propose": propose,
-            "summarize": summarize}[args.command](args)
+    return {
+        "freeze": freeze,
+        "runtime-check": runtime_check,
+        "bind": bind,
+        "run": run,
+        "campaign": campaign,
+        "propose": propose,
+        "summarize": summarize,
+    }[args.command](args)
 
 
 if __name__ == "__main__":

@@ -221,6 +221,9 @@ export const ADMISSION_THRESHOLD_TOKENS = 1024;
 /** Default ceiling on a selector call: one token out, short tool ids listed. */
 export const FAST_CALL_UPPER_TOKENS = 512;
 
+/** Chat framing around the selector system and user messages, in bytes. */
+export const SELECTOR_FRAMING_BYTES = 256;
+
 /**
  * What a selector call costs when the candidate is not deterministic: the
  * author's declared upper bound on the fast call, clamped to the shipped
@@ -237,26 +240,56 @@ export function fastUpperBound(node) {
 }
 
 /**
+ * Conservative charge for one selector decision.
+ *
+ * Tokenizers emit at most one token per input byte, so the UTF-8 byte length is
+ * a safe upper bound for the prompt. The output cap and the number of bounded
+ * attempts are both charged; a retry is never allowed to escape the cap.
+ */
+function selectorCharge({
+  candidates, receipt, selectorInputUpperTokens, selectorOutputUpperTokens, selectorAttempts,
+}) {
+  const input = Number.isFinite(selectorInputUpperTokens)
+    ? Math.max(0, Math.trunc(selectorInputUpperTokens))
+    : bytes({ candidates, receipt });
+  const output = Number.isFinite(selectorOutputUpperTokens)
+    ? Math.max(0, Math.trunc(selectorOutputUpperTokens))
+    : FAST_CALL_UPPER_TOKENS;
+  const attempts = Number.isFinite(selectorAttempts)
+    ? Math.max(1, Math.trunc(selectorAttempts))
+    : 1;
+  return (input + SELECTOR_FRAMING_BYTES + output) * attempts;
+}
+
+/**
  * @param {{ candidates: object[], receipt: object, done: Set<string>,
  *           slowTokens: number, deterministic: boolean,
- *           thresholdTokens?: number }} input
+ *           thresholdTokens?: number, selectorInputUpperTokens?: number,
+ *           selectorOutputUpperTokens?: number, selectorAttempts?: number }} input
  */
 export function deterministicAdmission({
   candidates, receipt, done, slowTokens, deterministic,
   thresholdTokens = ADMISSION_THRESHOLD_TOKENS,
+  selectorInputUpperTokens,
+  selectorOutputUpperTokens,
+  selectorAttempts,
 }) {
   const threshold = Number.isFinite(thresholdTokens) ? Math.max(0, Math.trunc(thresholdTokens)) : ADMISSION_THRESHOLD_TOKENS;
+  const observedSlow = Number.isFinite(slowTokens) ? Math.max(0, Math.trunc(slowTokens)) : 0;
   const eligible = [];
   const rejected = [];
   const locallyValid = candidates.filter(candidate => localGuard(candidate.node ?? candidate, receipt).eligible
     && (candidate.node ?? candidate).dependency_ids?.every?.(id => done.has(id)) !== false);
   const single = deterministic && locallyValid.length === 1;
+  const charge = single ? 0 : selectorCharge({
+    candidates, receipt, selectorInputUpperTokens, selectorOutputUpperTokens, selectorAttempts,
+  });
   for (const candidate of candidates) {
     const node = candidate.node ?? candidate;
     const check = localGuard(node, receipt);
     const missingDependency = (node.dependency_ids ?? []).some(id => !done.has(id));
-    const fastUpper = single ? 0 : fastUpperBound(node);
-    const net = slowTokens - fastUpper;
+    const fastUpper = charge;
+    const net = observedSlow - fastUpper;
     const admitted = check.known && check.eligible && !missingDependency
       && (single || net > threshold);
     const reason = missingDependency ? 'dependency_missing'
@@ -269,7 +302,7 @@ export function deterministicAdmission({
       candidate, check, estimated_net_saving: net, fast_upper: fastUpper, reason,
     });
   }
-  return { eligible, rejected, single, threshold_tokens: threshold };
+  return { eligible, rejected, single, threshold_tokens: threshold, selector_charge: charge };
 }
 
 /* ------------------------------------------------------------------------- *
@@ -547,6 +580,20 @@ export const SELECTOR_SYSTEM = (
 
 export function decide({ projected, receipt, slowTokens, deterministic, policy }) {
   const done = new Set(['root', projected.position]);
+  const selectorPayload = {
+    objective: projected.objective,
+    candidates: projected.candidates,
+    receipt,
+    position: projected.position,
+    steps: projected.steps,
+  };
+  const selectorInputUpperTokens = bytes({
+    system: SELECTOR_SYSTEM,
+    user: selectorPayload,
+  });
+  const selectorOutputUpperTokens = Number.isFinite(policy.selector_max_tokens)
+    ? Math.max(1, Math.trunc(policy.selector_max_tokens))
+    : FAST_CALL_UPPER_TOKENS;
   const admission = deterministicAdmission({
     candidates: projected.candidates,
     receipt,
@@ -554,6 +601,9 @@ export function decide({ projected, receipt, slowTokens, deterministic, policy }
     slowTokens,
     deterministic,
     thresholdTokens: policy.admission_threshold_tokens,
+    selectorInputUpperTokens,
+    selectorOutputUpperTokens,
+    selectorAttempts: 2,
   });
   const payload = {
     objective: projected.objective,
@@ -636,6 +686,7 @@ export const CERTIFICATE_SCHEMA = 'harnessmm-desktop-certificate/v1';
 export function makeCertificate({
   turnId, decisionId, bankSha, candidateId, predecessorId, bypassedCallbackId,
   tool, argumentsText, receiptHash, selector, probability, usage, slowTokens,
+  usageStatus = usage ? 'known' : 'unknown', attempts = null,
 }) {
   return {
     schema: CERTIFICATE_SCHEMA,
@@ -652,6 +703,8 @@ export function makeCertificate({
     selector,
     selector_probability: probability,
     control_usage: usage,
+    control_usage_status: usageStatus,
+    control_attempts: attempts,
     slow_request_tokens_at_authoring: slowTokens,
     valid_substitution: true,
     scope: 'one bypassed slow callback inside the desktop agent loop; no episode-level counterfactual claim',

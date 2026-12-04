@@ -98,10 +98,9 @@ export const Config = z.object({
     enabled: live(z.boolean().default(true)),
     provider: live(z.string().default('')),
     model: live(z.string().default('')),
-    // A reasoning model spends tokens on hidden thinking before it can emit the
-    // single label, so the paper's one-token budget starves the answer. Keep a
-    // comfortable ceiling and rely on the selector prompt to emit one character.
-    maxTokens: live(z.number().default(1024)),
+    // The selector must stay inside the controller's fast-call ceiling: the
+    // admission charge and the actual request use the same bound.
+    maxTokens: live(z.number().default(512).min(1).max(512)),
     timeoutMs: live(z.number().default(20000)),
   }).default({}),
   shellTools: live(z.array(z.string()).default([])),
@@ -134,7 +133,7 @@ function policyGroup(config) {
   return read(config, {});
 }
 
-function policyOf(config) {
+function policyOf(config, selector = {}) {
   const group = policyGroup(config);
   return {
     enabled: field(group, 'enabled', false) === true,
@@ -143,6 +142,7 @@ function policyOf(config) {
     maximum_fast_steps: clampInt(field(group, 'maximum_fast_steps', 8), 1, 16),
     maximum_public_bytes: clampInt(field(group, 'maximum_public_bytes', 65536), 1024, 65536),
     admission_threshold_tokens: clampInt(field(group, 'admission_threshold_tokens', 1024), 0, 65536),
+    selector_max_tokens: clampInt(field(selector, 'maxTokens', 512), 1, 512),
   };
 }
 
@@ -232,7 +232,7 @@ export function apply(ctx, config = {}) {
   const selectorConfig = config?.selector ?? {};
 
   const shellTools = shellToolsOf(config, ctx);
-  const resolvePolicy = () => policyOf(policyConfig);
+  const resolvePolicy = () => policyOf(policyConfig, selectorConfig);
 
   const receiptsPath = () => {
     const explicit = read(config?.receiptsFile, '');
@@ -408,7 +408,9 @@ export function apply(ctx, config = {}) {
         selector: meta?.selector ?? null,
         probability: meta?.probability ?? null,
         usage: meta?.usage ?? null,
-        slowTokens: turn.slowTokens ?? 0,
+        usageStatus: meta?.usageStatus ?? (meta?.usage ? 'known' : 'unknown'),
+        attempts: meta?.attempts ?? null,
+        slowTokens: turn.slowTokens ?? null,
       }),
       native_receipt: receipt,
       amount_substituted_slow_callbacks: 1,
@@ -640,6 +642,8 @@ function selectStream({ ctx, options, next, sessionId, turn, decision, policy, s
         type: 'selector-abstain',
         turn_id: turn.turnId,
         usage: completion?.usage ?? null,
+        usage_status: completion?.usageStatus ?? 'unknown',
+        attempts: completion?.attempts ?? null,
         reason: completion ? (completion.failure ? 'selector-error' : 'abstained') : 'no-completion',
         failure: completion?.failure ?? null,
         raw: completion?.raw ?? null,
@@ -662,12 +666,15 @@ function selectStream({ ctx, options, next, sessionId, turn, decision, policy, s
       selector: 'fast-selector',
       probability: completion.probability,
       usage: completion.usage,
+      usageStatus: completion.usageStatus,
+      attempts: completion.attempts,
     });
   })();
 }
 
 async function* emitSubstitution({
-  ctx, options, sessionId, turn, policy, record, candidate, payload, decisionId, selector, probability, usage,
+  ctx, options, sessionId, turn, policy, record, candidate, payload, decisionId, selector, probability,
+  usage, usageStatus = usage ? 'known' : 'unknown', attempts = null,
 }) {
   const argumentsText = JSON.stringify(candidate.arguments);
   const callId = nativeCallId(turn.bankSha ?? hashOf(`${turn.turnId}`), candidate.candidate_id);
@@ -684,6 +691,8 @@ async function* emitSubstitution({
     selector,
     probability,
     usage,
+    usageStatus,
+    attempts,
   });
   record({
     type: 'substitution-issued',
@@ -695,6 +704,8 @@ async function* emitSubstitution({
     selector,
     probability,
     control_usage: usage,
+    control_usage_status: usageStatus,
+    control_attempts: attempts,
   });
   // A substituted step is a turn no model authored, so it carries no native
   // thinking. DeepSeek's Anthropic-compatible endpoint runs in thinking mode and
@@ -717,7 +728,7 @@ async function* emitSubstitution({
     argumentsDelta: argumentsText,
   };
   yield { type: 'block-end', index: 1, block: { type: 'tool-call', id: callId, name: candidate.tool, arguments: argumentsText } };
-  yield { type: 'usage', usage };
+  if (usage && typeof usage === 'object') yield { type: 'usage', usage };
   yield { type: 'finish', reason: { kind: 'tool-calls' } };
   void ctx; void policy; void sessionId; void options;
 }
@@ -759,31 +770,66 @@ function selectorRoute(ctx, selectorConfig, options) {
  * reasoning level). It deliberately sends no `temperature` and no `purpose`: both
  * are optional, both are interpreted by provider adapters, and a route that rejects
  * either rejects the whole call — which threw away the substitution for a step the
- * gate had already admitted. Two shapes are tried so a route that refuses an output
- * cap still gets a chance to answer, and the terminal failure of the last attempt
- * is reported to the receipt.
+ * gate had already admitted. Both attempts carry the same bounded output cap, so a
+ * retry can never escape the admission charge; every attempt's usage is kept.
  */
 async function oneTokenSelection(ctx, selectorConfig, payload, options) {
   const route = selectorRoute(ctx, selectorConfig, options);
-  if (!route) return { label: '?', usage: null, failure: { code: 'NO_ROUTE' } };
+  if (!route) return { label: '?', usage: null, usageStatus: 'unknown', attempts: [], failure: { code: 'NO_ROUTE' } };
   const llm = ctx.get('llm');
-  if (!llm || typeof llm.stream !== 'function') return { label: '?', usage: null, failure: { code: 'NO_LLM' } };
-  const maxTokens = clampInt(field(selectorConfig, 'maxTokens', 1024), 1, 4096);
+  if (!llm || typeof llm.stream !== 'function') return { label: '?', usage: null, usageStatus: 'unknown', attempts: [], failure: { code: 'NO_LLM' } };
+  const maxTokens = clampInt(field(selectorConfig, 'maxTokens', 512), 1, 512);
   const timeoutMs = clampInt(field(selectorConfig, 'timeoutMs', 20000), 1000, 120000);
   const messages = [
     { role: 'system', content: [{ type: 'text', text: SELECTOR_SYSTEM_TEXT }] },
     { role: 'user', content: [{ type: 'text', text: JSON.stringify(payload) }] },
   ];
   const reasoningEffort = await selectionReasoningEffort(llm, route, options);
-  const base = reasoningEffort ? { reasoningEffort } : {};
+  const shape = { maxTokens, ...(reasoningEffort ? { reasoningEffort } : {}) };
+  const attempts = [];
+  let known = true;
+  let inputKnown = true;
+  let outputKnown = true;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let totalTokens = 0;
   let last = { label: '?', usage: null, failure: { code: 'NO_ATTEMPT' } };
-  for (const shape of [{ maxTokens, ...base }, { ...base }]) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     last = await oneSelectionAttempt(llm, route, messages, shape, timeoutMs);
+    attempts.push({
+      index: attempt + 1,
+      maxTokens,
+      label: last.label,
+      failure: last.failure ?? null,
+      usage: last.usage ?? null,
+    });
+    if (!last.usage || !Number.isFinite(last.usage.totalTokens)) {
+      known = false;
+    } else {
+      totalTokens += last.usage.totalTokens;
+      if (Number.isFinite(last.usage.inputTokens)) inputTokens += last.usage.inputTokens;
+      else inputKnown = false;
+      if (Number.isFinite(last.usage.outputTokens)) outputTokens += last.usage.outputTokens;
+      else outputKnown = false;
+    }
     // A completed answer — including a genuine `?` — ends the ladder. Only a
-    // failed call is retried in the more conservative shape.
-    if (!last.failure) return last;
+    // failed call is retried, and the retry keeps the same output cap.
+    if (!last.failure) break;
   }
-  return last;
+  const usage = known
+    ? {
+      ...(inputKnown ? { inputTokens } : {}),
+      ...(outputKnown ? { outputTokens } : {}),
+      totalTokens,
+    }
+    : null;
+  return {
+    ...last,
+    usage,
+    usageStatus: known ? 'known' : 'unknown',
+    usageLowerBound: known ? null : { totalTokens },
+    attempts,
+  };
 }
 
 /**
@@ -912,13 +958,43 @@ function messageOf(chunks) {
 
 function usageOf(chunks) {
   const usage = usageObject(chunks);
-  return usage.totalTokens;
+  return usage ? usage.totalTokens : null;
+}
+
+function usageNumber(raw, ...names) {
+  for (const name of names) {
+    if (raw[name] !== undefined && raw[name] !== null) {
+      const value = Number(raw[name]);
+      if (!Number.isFinite(value) || value < 0) return null;
+      return Math.trunc(value);
+    }
+  }
+  return null;
+}
+
+function normalizeUsage(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const input = usageNumber(raw, 'inputTokens', 'input_tokens');
+  const output = usageNumber(raw, 'outputTokens', 'output_tokens');
+  let total = usageNumber(raw, 'totalTokens', 'total_tokens');
+  if (total === null && input !== null && output !== null) total = input + output;
+  if (total === null) return null;
+  if (input !== null && output !== null && total !== input + output) return null;
+  return {
+    ...(input !== null ? { inputTokens: input } : {}),
+    ...(output !== null ? { outputTokens: output } : {}),
+    totalTokens: total,
+    ...(usageNumber(raw, 'cacheReadTokens', 'cache_read_tokens') !== null
+      ? { cacheReadTokens: usageNumber(raw, 'cacheReadTokens', 'cache_read_tokens') } : {}),
+    ...(usageNumber(raw, 'cacheWriteTokens', 'cache_write_tokens') !== null
+      ? { cacheWriteTokens: usageNumber(raw, 'cacheWriteTokens', 'cache_write_tokens') } : {}),
+  };
 }
 
 function usageObject(chunks) {
-  let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-  for (const chunk of chunks) if (chunk.type === 'usage' && chunk.usage) usage = chunk.usage;
-  return usage;
+  let raw = null;
+  for (const chunk of chunks) if (chunk.type === 'usage' && chunk.usage) raw = chunk.usage;
+  return normalizeUsage(raw);
 }
 
 function callOf(payload) {

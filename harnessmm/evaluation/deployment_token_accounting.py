@@ -41,6 +41,21 @@ BREAKDOWN_FIELDS = (
 )
 
 
+class UsageError(RuntimeError):
+    """A usage record is missing, partial, invalid or internally inconsistent."""
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        kind: str,
+        usage: Any = None,
+    ) -> None:
+        super().__init__(reason)
+        self.kind = kind
+        self.usage = dict(usage) if isinstance(usage, Mapping) else usage
+
+
 class OffsetTokenizer(Protocol):
     def __call__(
         self,
@@ -124,18 +139,52 @@ def build_skill_prompt(skill_content: str) -> str:
 
 
 def usage_fields(response: Mapping[str, Any]) -> tuple[int, int, int]:
-    usage = response.get("usage") or {}
+    usage = response.get("usage")
+    if usage is None:
+        raise UsageError(
+            "actor response has no usage record", kind="missing", usage=None
+        )
     if not isinstance(usage, Mapping):
-        raise TypeError("actor response usage must be an object")
-    actor_input = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
-    actor_output = int(
-        usage.get("completion_tokens") or usage.get("output_tokens") or 0
-    )
-    actor_total = int(usage.get("total_tokens") or 0) or actor_input + actor_output
-    if min(actor_input, actor_output, actor_total) < 0:
-        raise ValueError("actor token usage cannot be negative")
+        raise UsageError(
+            "actor response usage must be an object", kind="invalid", usage=usage
+        )
+
+    def token(*names: str) -> int | None:
+        for name in names:
+            if name in usage and usage[name] is not None:
+                value = usage[name]
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise UsageError(
+                        f"actor usage {name} must be an integer",
+                        kind="invalid",
+                        usage=usage,
+                    )
+                if value < 0:
+                    raise UsageError(
+                        f"actor usage {name} cannot be negative",
+                        kind="negative",
+                        usage=usage,
+                    )
+                return value
+        return None
+
+    actor_input = token("prompt_tokens", "input_tokens")
+    actor_output = token("completion_tokens", "output_tokens")
+    if actor_input is None or actor_output is None:
+        raise UsageError(
+            "actor usage is missing prompt or completion tokens",
+            kind="partial",
+            usage=usage,
+        )
+    actor_total = token("total_tokens")
+    if actor_total is None:
+        actor_total = actor_input + actor_output
     if actor_total != actor_input + actor_output:
-        raise RuntimeError("actor total token usage is not input plus output")
+        raise UsageError(
+            "actor total token usage is not input plus output",
+            kind="inconsistent",
+            usage=usage,
+        )
     return actor_input, actor_output, actor_total
 
 
@@ -447,7 +496,7 @@ def extract_alfworld_task_text(
     if not trajectory.is_file():
         return None
     value = json.loads(trajectory.read_text(encoding="utf-8"))
-    annotations = ((value.get("turk_annotations") or {}).get("anns") or [])
+    annotations = (value.get("turk_annotations") or {}).get("anns") or []
     for annotation in annotations:
         text = str((annotation or {}).get("task_desc") or "").strip()
         if text:

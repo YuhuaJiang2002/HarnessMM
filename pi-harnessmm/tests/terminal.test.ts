@@ -5,12 +5,15 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_TIMEOUT_SEC, MODEL_OUTPUT_BYTES, modelReceiptText, receiptText, runTerminal, scrubbedEnvironment } from "../src/terminal.ts";
 
 const cwd = process.cwd();
+const shell = process.platform === "win32" ? "bash" : "/bin/bash";
+const shellUsable = spawnSync(shell, ["-c", "exit 0"], { encoding: "utf8" }).status === 0;
 
 test("stdout and stderr stay separate, and the receipt is exact JSON", async () => {
   const receipt = await runTerminal({ command: "echo out; echo err 1>&2" }, { cwd });
@@ -64,7 +67,21 @@ test("the model sees a shortened receipt while guards keep the full one", async 
 
 test("a command runs in its own cwd without leaking into the caller's", async () => {
   const dir = await mkdtemp(join(tmpdir(), "harnessmm-cwd-"));
-  const receipt = await runTerminal({ command: "pwd", cwd: dir }, { cwd });
+  // Git Bash reports a POSIX path from pwd; cygpath gives the Windows form.
+  const command = process.platform === "win32" ? 'cygpath -w "$(pwd)"' : "pwd";
+  const receipt = await runTerminal({ command, cwd: dir }, { cwd });
   // macOS resolves /tmp to /private/tmp, so compare the resolved path.
   assert.equal(receipt.stdout.trim(), await realpath(dir));
+});
+
+test("a long output keeps its real tail, not its head", { skip: shellUsable ? false : "bash is not available" }, async () => {
+  const script = "process.stdout.write('HEADMARK');process.stdout.write('x'.repeat(200000));process.stdout.write('TAILMARK')";
+  const command = `"${process.execPath.replace(/\\/g, "/")}" -e "${script}"`;
+  const receipt = await runTerminal({ command }, { cwd, shell });
+  assert.equal(receipt.return_code, 0);
+  assert.match(receipt.stdout, /TAILMARK\n\[truncated\]$/, "the guard must see the last line of the stream");
+  assert.doesNotMatch(receipt.stdout, /HEADMARK/, "bytes past the cap are dropped from the head");
+  assert.match(receipt.stdout, /\[truncated\]$/, "the receipt says the stream was clipped");
+  const shown = JSON.parse(modelReceiptText(receipt)) as { stdout: string };
+  assert.match(shown.stdout, /TAILMARK/, "the model view also keeps the real tail");
 });
