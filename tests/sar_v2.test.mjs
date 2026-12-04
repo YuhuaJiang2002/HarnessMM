@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PersistentBank,receiptGuard } from '../integrations/deepseek_harness/sar_v2.mjs';
+import { PersistentBank,deterministicAdmission,receiptGuard } from '../integrations/deepseek_harness/sar_v2.mjs';
 import { planInstruction } from '../integrations/deepseek_harness/cot_jev.mjs';
 const policy={version:5,enabled:true,maximum_candidates:8,maximum_fast_steps:8,maximum_public_bytes:32768};
 const tool={name:'terminal',description:'native',parameters:{type:'object',properties:{command:{type:'string'}},required:['command'],additionalProperties:false}};
@@ -61,4 +61,38 @@ test('projection binds original event and preserves native action arguments',asy
  assert.equal(controllerProjection.project(e,ctx).get(1),message);
  const altered={...e,data:{...e.data,message:{...message,content:[{...root,arguments:'{"command":"unexpected"}'}]}}};
  assert.throws(()=>controllerProjection.project(altered,ctx),/altered native actions/);
+});
+
+test('sibling guards use their explicit predecessor receipt, never the latest sibling',()=>{
+ const node=(id,predecessor,stdout)=>({label:id,candidate_id:id,after:predecessor,predecessor_id:predecessor,
+   tool:'terminal',arguments:{command:id},dependency_ids:[],
+   node:{candidate_id:id,predecessor_id:predecessor,tool:'terminal',arguments:{command:id},
+     guard:{stdout_equals:stdout},required_receipt_fields:['stdout'],
+     expected_local_cost:{selector_upper_tokens:8192},dependency_ids:[]}});
+ const candidates=[node('A','root','ROOT'),node('B','root','ONLY_FROM_A')];
+ const results=[
+   {call_id:'root',is_error:false,value:{native_text:JSON.stringify({return_code:0,stdout:'ROOT',stderr:null})}},
+   {call_id:'call_A',is_error:false,value:{native_text:JSON.stringify({return_code:0,stdout:'ONLY_FROM_A',stderr:null})}},
+ ];
+ const decision=deterministicAdmission({state:{candidates,public_results:results,public_user_requests:[]}},40000,true);
+ assert.deepEqual(decision.eligible.map(item=>item.candidate.label),['A']);
+ assert.equal(decision.rejected.find(item=>item.candidate.label==='B').reason,'guard_false');
+});
+
+test('multi-parent admission requires every dependency and binds the immediate predecessor',()=>{
+ const make=(id,predecessor,dependencies)=>({label:id,candidate_id:id,after:predecessor,
+   predecessor_id:predecessor,tool:'terminal',arguments:{command:id},dependency_ids:dependencies,
+   node:{candidate_id:id,predecessor_id:predecessor,tool:'terminal',arguments:{command:id},
+     guard:{return_code:0},required_receipt_fields:['return_code'],
+     expected_local_cost:{selector_upper_tokens:8192},dependency_ids:dependencies}});
+ const candidates=[make('C','A',['A','B']),make('D','A',['A','B'])];
+ const results=[
+   {call_id:'root',is_error:false,value:{native_text:JSON.stringify({return_code:0,stdout:'root'})}},
+   {call_id:'call_A',is_error:false,value:{native_text:JSON.stringify({return_code:0,stdout:'A'})}},
+ ];
+ const waiting=deterministicAdmission({state:{candidates,public_results:results,public_user_requests:[]}},40000,true);
+ assert.ok(waiting.rejected.every(item=>item.reason==='dependency_missing'));
+ results.push({call_id:'call_B',is_error:false,value:{native_text:JSON.stringify({return_code:0,stdout:'B'})}});
+ const ready=deterministicAdmission({state:{candidates,public_results:results,public_user_requests:[]}},40000,true);
+ assert.ok(ready.eligible.every(item=>item.candidate.label==='C' || item.candidate.label==='D'));
 });

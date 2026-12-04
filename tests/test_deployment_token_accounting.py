@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from harnessmm.evaluation.deployment_token_accounting import (
     ALFWORLD_SYSTEM_PROMPT,
     ActorCallRecorder,
@@ -10,6 +12,8 @@ from harnessmm.evaluation.deployment_token_accounting import (
     account_actor_episode,
     build_skill_prompt,
     count_skill_artifact,
+    parse_usage,
+    usage_fields,
 )
 
 
@@ -164,3 +168,108 @@ def test_actor_recorder_preserves_payload_and_restores_backend(tmp_path: Path) -
     assert calls[0].request["messages"][0]["content"] == "hi"
     assert calls[0].response["model"] == "qwen"
     assert backend._post_chat_completion == original
+
+
+@pytest.mark.parametrize(
+    ("usage", "status", "expected"),
+    [
+        (
+            {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+            },
+            "KNOWN",
+            (0, 0, 0),
+        ),
+        (
+            {
+                "prompt_tokens": 10,
+                "completion_tokens": 7,
+                "total_tokens": 17,
+            },
+            "KNOWN",
+            (10, 7, 17),
+        ),
+        ({}, "UNKNOWN", (None, None, None)),
+        ({"prompt_tokens": 10}, "PARTIAL", (10, None, None)),
+        (
+            {
+                "prompt_tokens": 10,
+                "completion_tokens": 7,
+                "total_tokens": 18,
+            },
+            "INVALID",
+            (None, None, None),
+        ),
+        (
+            {
+                "prompt_tokens": True,
+                "completion_tokens": 7,
+                "total_tokens": 8,
+            },
+            "INVALID",
+            (None, None, None),
+        ),
+    ],
+)
+def test_usage_parser_keeps_unknown_partial_invalid_and_known_distinct(
+    usage, status, expected,
+) -> None:
+    parsed = parse_usage({"usage": usage})
+    assert parsed.status == status
+    assert (parsed.input_tokens, parsed.output_tokens, parsed.total_tokens) == expected
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [{}, {"prompt_tokens": 10}, {"completion_tokens": 7}, None],
+)
+def test_legacy_usage_tuple_never_fabricates_complete_zero(usage) -> None:
+    with pytest.raises((ValueError, TypeError, RuntimeError)):
+        usage_fields({"usage": usage})
+
+
+def test_unknown_usage_propagates_to_episode_totals(tmp_path: Path) -> None:
+    request = {
+        "messages": [
+            {"role": "system", "content": ALFWORLD_SYSTEM_PROMPT},
+            {"role": "user", "content": "public task"},
+        ]
+    }
+    response = {"choices": [{"message": {"content": "look"}}]}
+    request_path = tmp_path / "request.json"
+    response_path = tmp_path / "response.json"
+    request_path.write_text(json.dumps(request), encoding="utf-8")
+    response_path.write_text(json.dumps(response), encoding="utf-8")
+    call = RecordedActorCall(
+        index=1,
+        request=request,
+        response=response,
+        request_path=request_path,
+        response_path=response_path,
+        elapsed_seconds=1.0,
+    )
+    artifact = {
+        "total_skill_bank_tokens": 0,
+        "static_total_skill_tokens": 0,
+        "num_total_skills": 0,
+        "num_active_skills": 0,
+        "artifact_bytes": 0,
+        "artifact_bytes_are_deployment_cost": False,
+    }
+    result = account_actor_episode(
+        tokenizer=CharacterOffsetTokenizer(),
+        calls=[call],
+        conversation=[],
+        skill_content="",
+        task_text="public task",
+        static_artifact=artifact,
+        actor_identity={"model": "audit"},
+    )
+    assert result["actor_input_tokens"] is None
+    assert result["actor_output_tokens"] is None
+    assert result["actor_total_tokens"] is None
+    assert result["usage_status"] == "UNKNOWN"
+    assert result["unknown_tokens"] is None
+    assert result["unknown_usage_calls"] == 1

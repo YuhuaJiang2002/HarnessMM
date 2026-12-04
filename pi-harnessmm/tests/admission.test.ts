@@ -6,7 +6,12 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { deterministicAdmission, actionType, admit } from "../src/admission.ts";
+import {
+  deterministicAdmission,
+  actionType,
+  admit,
+  priorsContentSha256,
+} from "../src/admission.ts";
 import { SubstitutionController } from "../src/controller.ts";
 import { parseBank, type Bank, type BankState, type ToolContract } from "../src/bank.ts";
 import type { Policy } from "../src/policy.ts";
@@ -99,9 +104,91 @@ test("the priors path fails closed without frozen TRAIN medians", () => {
   assert.equal(noPriors.rejected[0].reason, "missing_train_estimate", "without frozen TRAIN medians nothing is admitted");
   assert.equal(noPriors.rejected[0].type, "edit_or_build");
 
-  const priors = { phase: "train", categories: { edit_or_build: { phase: "train", median_tokens: 40000 } } };
+  const priors = {
+    phase: "train",
+    source_sha256: "a".repeat(64),
+    content_sha256: "",
+    categories: { edit_or_build: { phase: "train", median_tokens: 40000 } },
+  };
+  priors.content_sha256 = priorsContentSha256(priors);
   const withPriors = admit(state(b.candidates as any), priors as never, "episode");
   assert.equal(withPriors.eligible.length, 1);
+});
+
+test("priors are bound by both source and recomputed content hashes", () => {
+  const v8: Policy = { ...policy, version: 8 };
+  const b = parseBank({
+    role: "assistant",
+    content: [
+      {
+        type: "text",
+        text: `<CHISEL_PLAN>${JSON.stringify({
+          candidates: [node("A", {
+            args_resolved: true,
+            requires_new_reasoning: false,
+            depends_only_on_public_receipt: true,
+            native_action_is_literal: true,
+          })],
+        })}</CHISEL_PLAN>`,
+      },
+      { type: "tool-call", id: "root-call", name: "terminal", arguments: '{"command":"printf ROOT"}' },
+    ],
+  }, v8, [tool])!;
+  const priors = {
+    phase: "train",
+    source_sha256: "a".repeat(64),
+    content_sha256: "",
+    categories: { edit_or_build: { phase: "train", median_tokens: 40000 } },
+  };
+  priors.content_sha256 = priorsContentSha256(priors);
+  assert.equal(admit(state(b.candidates as any), priors as never, "episode", true).eligible.length, 1);
+  const forgedSource = { ...priors, source_sha256: "forged" };
+  assert.equal(admit(state(b.candidates as any), forgedSource as never, "episode", true).eligible.length, 0);
+  const changedContent = {
+    ...priors,
+    categories: { edit_or_build: { phase: "train", median_tokens: 999999 } },
+  };
+  assert.equal(admit(state(b.candidates as any), changedContent as never, "episode", true).eligible.length, 0);
+});
+
+test("v8 and v10 full admission enforces the quarter-of-slow bound", async () => {
+  for (const version of [8, 10]) {
+    const v8: Policy = { ...policy, version };
+    const b = parseBank({
+      role: "assistant",
+      content: [
+        {
+          type: "text",
+          text: `<CHISEL_PLAN>${JSON.stringify({
+            candidates: [node("A", {
+              args_resolved: true,
+              requires_new_reasoning: false,
+              depends_only_on_public_receipt: true,
+              native_action_is_literal: true,
+            })],
+          })}</CHISEL_PLAN>`,
+        },
+        { type: "tool-call", id: "root-call", name: "terminal", arguments: '{"command":"printf ROOT"}' },
+      ],
+    }, v8, [tool])!;
+    const priors = {
+      phase: "train",
+      source_sha256: "a".repeat(64),
+      content_sha256: "",
+      categories: { edit_or_build: { phase: "train", median_tokens: 1 } },
+    };
+    priors.content_sha256 = priorsContentSha256(priors);
+    const controller = new SubstitutionController({
+      policy: v8,
+      priors,
+      record: () => {},
+      select: async () => ({ label: "A" }),
+    });
+    controller.ownSlowCall("author", 4000);
+    controller.beginBoundary("author");
+    const decision = await controller.decide(b, state(b.candidates as any));
+    assert.equal(decision.kind, "slow");
+  }
 });
 
 test("high-risk commands are never categorised, so they cannot be admitted", () => {

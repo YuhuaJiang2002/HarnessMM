@@ -151,7 +151,10 @@ def test_runtime_returns_only_scores_to_validation_optimizers(monkeypatch):
     monkeypatch.setattr(runner.base, "write", lambda path, value: writes.update({str(path): value}))
     answer = study.infer({"id": "validation-synthetic"}, "synthetic skill", "skillopt")
     assert "HIDDEN" not in str(answer)
-    assert any("private_records/validation" in name for name in writes)
+    assert any(
+        "private_records/validation" in Path(name).as_posix()
+        for name in writes
+    )
     with pytest.raises(RuntimeError, match="Test or unknown"):
         study.infer({"id": "test-synthetic"}, "synthetic skill", "skillopt")
     with pytest.raises(RuntimeError, match="32768"):

@@ -4,8 +4,15 @@ from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
 from copy import deepcopy
 from datetime import datetime,timezone
 from pathlib import Path
-import argparse,fcntl,hashlib,json,os,secrets,socket,subprocess,sys,threading,time,traceback
+import argparse,hashlib,json,os,secrets,socket,subprocess,sys,threading,time,traceback
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    try:
+        from scripts._fcntl_compat import fcntl
+    except ModuleNotFoundError:
+        from _fcntl_compat import fcntl
 from harnessmm.harness.codex_terminal_bank import TerminalBankProvider,POLICY,decision_packet,compile_response
 from harnessmm.harness.codex_terminal_bank_contract import CORE_METHODS,PARTITION_SHA256
 from harnessmm.harness.industrial_common_prompt import append_common_prompt,PROMPT_SHA256,PROMPT_VERSION

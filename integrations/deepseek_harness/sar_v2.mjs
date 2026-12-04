@@ -184,16 +184,31 @@ export function localGuard(node, receipt) {
   }
   return {known:true,eligible:true,fields:Object.fromEntries(required.map(k=>[k,r[k]]))};
 }
+export function receiptForPredecessor(node, receipts) {
+  if (!Array.isArray(receipts) || !receipts.length) return null;
+  const predecessor = node?.predecessor_id ?? node?.after;
+  if (predecessor === 'root') return receipts[0] ?? null;
+  if (typeof predecessor !== 'string' || !predecessor) return null;
+  for (let index = receipts.length - 1; index >= 0; index--) {
+    const callId = String(receipts[index]?.call_id ?? '');
+    if (callId === predecessor || callId.endsWith(`_${predecessor}`)) return receipts[index];
+  }
+  return null;
+}
 export function deterministicAdmission(context, slowTokens, fullSAR=true) {
-  const receipt=context.state.public_results.at(-1);
   const done=new Set(['root',...context.state.public_results.map(r=>r.call_id.split('_').at(-1))]);
   const eligible=[]; const rejected=[];
   for(const c of context.state.candidates) {
-    const node=c.node;const check=localGuard(node,receipt);
+    const node=c.node;const receipt=receiptForPredecessor(node,context.state.public_results);
+    const check=localGuard(node,receipt);
     const missingDependency=(node.dependency_ids??[]).some(id=>!done.has(id));
     // Provider calls are the same backbone. The estimate is deliberately visible,
     // uses only paid TRAIN/earlier slow usage, and is not a guaranteed bound.
-    const locallyValid=context.state.candidates.filter(x=>localGuard(x.node,receipt).eligible && (x.node.dependency_ids??[]).every(id=>done.has(id)));
+    const locallyValid=context.state.candidates.filter(x=>{
+      const candidateReceipt=receiptForPredecessor(x.node,context.state.public_results);
+      return localGuard(x.node,candidateReceipt).eligible
+        && (x.node.dependency_ids??[]).every(id=>done.has(id));
+    });
     const deterministic=fullSAR&&locallyValid.length===1;
     const fastUpper=deterministic?0:Math.max(node.expected_local_cost.selector_upper_tokens,bytes({objective:context.state.public_user_requests,candidates:context.state.candidates}));
     const net=slowTokens-fastUpper;
