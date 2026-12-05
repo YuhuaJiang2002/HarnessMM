@@ -126,10 +126,13 @@ def build_skill_prompt(skill_content: str) -> str:
 def usage_fields(response: Mapping[str, Any]) -> tuple[int, int, int]:
     parsed = parse_usage(response)
     if parsed.status != "KNOWN":
-        raise ValueError(
-            f"actor token usage is {parsed.status}"
-            + (f": {parsed.issue}" if parsed.issue else "")
+        message = f"actor token usage is {parsed.status}" + (
+            f": {parsed.issue}" if parsed.issue else ""
         )
+        if parsed.issue == "total does not equal input plus output":
+            # Preserve the original arithmetic-error contract (RuntimeError).
+            raise RuntimeError(message)
+        raise ValueError(message)
     return parsed.input_tokens, parsed.output_tokens, parsed.total_tokens
 
 
@@ -171,16 +174,23 @@ def parse_usage(response: Mapping[str, Any]) -> UsageAccounting:
         return UsageAccounting("UNKNOWN", None, None, None, "usage is empty")
 
     input_keys = [key for key in ("prompt_tokens", "input_tokens") if key in usage]
-    output_keys = [key for key in ("completion_tokens", "output_tokens") if key in usage]
+    output_keys = [
+        key for key in ("completion_tokens", "output_tokens") if key in usage
+    ]
     try:
         input_values = {_strict_token(usage[key]) for key in input_keys}
         output_values = {_strict_token(usage[key]) for key in output_keys}
-        total = _strict_token(usage["total_tokens"]) if "total_tokens" in usage else None
+        total = (
+            _strict_token(usage["total_tokens"]) if "total_tokens" in usage else None
+        )
     except ValueError as error:
         return UsageAccounting("INVALID", None, None, None, str(error))
     if len(input_values) > 1 or len(output_values) > 1:
         return UsageAccounting(
-            "INVALID", None, None, None,
+            "INVALID",
+            None,
+            None,
+            None,
             "conflicting synonym token counters",
         )
     input_tokens = next(iter(input_values)) if input_values else None
@@ -188,7 +198,10 @@ def parse_usage(response: Mapping[str, Any]) -> UsageAccounting:
     if total is not None and input_tokens is not None and output_tokens is not None:
         if total != input_tokens + output_tokens:
             return UsageAccounting(
-                "INVALID", None, None, None,
+                "INVALID",
+                None,
+                None,
+                None,
                 "total does not equal input plus output",
             )
     if input_tokens is not None and output_tokens is not None and total is not None:
@@ -334,12 +347,7 @@ class ActorCallRecorder(AbstractContextManager["ActorCallRecorder"]):
             raise RuntimeError("actor recorder is not installed")
         if self._episode_dir is not None:
             raise RuntimeError("previous actor episode was not finalized")
-        safe_id = (
-            str(task_id)
-            .replace("/", "_")
-            .replace("\\", "_")
-            .replace(":", "_")
-        )
+        safe_id = str(task_id).replace("/", "_").replace("\\", "_").replace(":", "_")
         self._episode_dir = output_dir.expanduser().resolve() / safe_id
         self._episode_dir.mkdir(parents=True, exist_ok=False)
         self._index = 0
@@ -515,7 +523,7 @@ def extract_alfworld_task_text(
     if not trajectory.is_file():
         return None
     value = json.loads(trajectory.read_text(encoding="utf-8"))
-    annotations = ((value.get("turk_annotations") or {}).get("anns") or [])
+    annotations = (value.get("turk_annotations") or {}).get("anns") or []
     for annotation in annotations:
         text = str((annotation or {}).get("task_desc") or "").strip()
         if text:
