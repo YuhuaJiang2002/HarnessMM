@@ -13,7 +13,7 @@
     {
       "path": "integrations/deepseek_harness/bridge_plugin.mjs",
       "source_sha256": "8629222414dc1fe96e40b56a155b89a9bf9cbbc593b5ff30d8fd8276dab5dbfd",
-      "published_sha256": "2f0c2f99a6d149b9ecd21c92ac53f8b7b50632aae6e1c8dc50c2364726ac28d5",
+      "published_sha256": "9cea13a274993b2ab45133b44ee8d65c9781b13af195f9b74d776cd09af9eec0",
       "release_edits": [
         "2026-11-03 prospective DeepSeek integration repair; original reference preserved in reproduction/humaneval_v23"
       ],
@@ -182,13 +182,13 @@
     {
       "path": "integrations/deepseek_harness/sar_admission.mjs",
       "source_sha256": "a223ffe359fff85c63909c8d61f9a9afa182f3dd511cc5ebd219fa2cd750b80a",
-      "published_sha256": "a223ffe359fff85c63909c8d61f9a9afa182f3dd511cc5ebd219fa2cd750b80a",
+      "published_sha256": "8dcad85a0296256f2b363b9cff997d5f20f57970e75e237e852a4c4290fd7c52",
       "release_edits": []
     },
     {
       "path": "integrations/deepseek_harness/sar_v2.mjs",
       "source_sha256": "3f2f665d3f5fc9242d4404d058eef271d7c3527b7def22efb4b138505f2c4ed9",
-      "published_sha256": "3f2f665d3f5fc9242d4404d058eef271d7c3527b7def22efb4b138505f2c4ed9",
+      "published_sha256": "a1e43c099686b3b2a140364482169c6a2b3f3931b3b9dd05d81de25448379af3",
       "release_edits": []
     },
     {
@@ -296,7 +296,7 @@
     {
       "path": "harnessmm/evaluation/deployment_token_accounting.py",
       "source_sha256": "63ea2d0cef18ea2b17a635d4647d8da3fcafa1b0ca465fe9898b4554f5d28752",
-      "published_sha256": "63ea2d0cef18ea2b17a635d4647d8da3fcafa1b0ca465fe9898b4554f5d28752",
+      "published_sha256": "40b61422583dcee5e14aa1e3f0304e4165a92e2e29de3618d27950006b5df84b",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -664,7 +664,7 @@
     {
       "path": "harnessmm/harness/benchmark_partition.py",
       "source_sha256": "9919b63af2139f371e59f3e9ec3d73de63ed3918af7cd336f002c027736fa4ca",
-      "published_sha256": "9919b63af2139f371e59f3e9ec3d73de63ed3918af7cd336f002c027736fa4ca",
+      "published_sha256": "954a392a6a7ae1906adbf202a1c3b07a5b3412e418f41d9c72365b330f32aea8",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -3754,7 +3754,7 @@
     {
       "path": "scripts/advance_deepseek_gaia2_common_parent.py",
       "source_sha256": "0e605df24931c4b95af0aa243bb95986f20131f8525f29bdec8c5c22feabfd02",
-      "published_sha256": "6f6620c93562ec131b3330f436e599da988c7d86633a4cccef03cd6cd200f58d",
+      "published_sha256": "41897089e5f092b0cd842aa008efa53c33c475222268a849e471330f90233e17",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -4688,7 +4688,7 @@
     {
       "path": "scripts/run_aime_202060.py",
       "source_sha256": "364efc5f6f7e425cedf6bd1af65150573628457778988901ffff4be456ec873d",
-      "published_sha256": "725d79fb13fe42bd0dbaeea29fd2256a5584f076c9ea3fff37fa10705f3f0378",
+      "published_sha256": "7ff1e9765802df19502d86a46cf2a586d765b8a52e69d2f3a3e24ae0eb6277ab",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -4786,7 +4786,7 @@
     {
       "path": "scripts/run_chisel_component_quality.py",
       "source_sha256": "74737e7013ff3c5d143127a9a3b4f56c0a7ecfac8499974399a484a67835ab08",
-      "published_sha256": "3da40608729b3ac4a8c05f8e7309fe220edf81802e74cdcf5ef9d28df1dbfe92",
+      "published_sha256": "217a5e9ffca8eb49407533021854ab2fc2bb1c6928306bff6821d12cd244028c",
       "release_edits": [
         {
           "category": "deployment-placeholder",
@@ -4855,7 +4855,7 @@
     {
       "path": "scripts/run_chisel_four_method_test.py",
       "source_sha256": "243d0231d52620d44df6c35210602335ffaf545534bcdb3bcdbf40700805c76f",
-      "published_sha256": "f4f1966d3a3fbb868c18cedbe91a057b2c3cf0d3df4f96d045d7d506f60149d8",
+      "published_sha256": "37933f07378d64283a67dcab1a303da376cac78e024a4ccc6daba6f5caa7aadb",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -4941,7 +4941,7 @@
     {
       "path": "scripts/run_chisel_repair_alfworld.py",
       "source_sha256": "8d5b0542053a14e8ae23c95fc88b4ebeeda773d4ff1eb259e39fe623d3940d69",
-      "published_sha256": "7df78a91e3d3ec6d706a995eb7568848089e634defc9f4fb384641b15eb7ed7a",
+      "published_sha256": "add2f4577c97967ee5639a85d9492783d326c0b51ac449a51727f14a41090519",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -5069,7 +5069,7 @@
     {
       "path": "scripts/run_codex_terminal_bank_campaign.py",
       "source_sha256": "74113533a724ec1a113a7b11adf7cf370f1aab3f828c699eedb935bd1f56ae68",
-      "published_sha256": "09cfb471200b292b5487954f598fc7eac17b29063eb634e755430d4ddbc27c44",
+      "published_sha256": "ade01eee93a21119b9c2fffe2ea326cfb9eec3258db39e6f60b582df9397fe2e",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -5120,7 +5120,7 @@
     {
       "path": "scripts/run_deepseek_gaia2.py",
       "source_sha256": "d185c66cff704c34aa2afaa8adc0c1db2de254717099265cd0fab74382ab3eff",
-      "published_sha256": "7999fd863fe251a9393cb7ee58194083bfa161c65cdadd23953eabc8fef9a517",
+      "published_sha256": "4e63cb63b2292b317af045d9a91aeb443e1b5bf9b0ba560eef6e7eb75ad264d4",
       "release_edits": [
         {
           "category": "deployment-placeholder",
@@ -5147,7 +5147,7 @@
     {
       "path": "scripts/run_deepseek_gaia2_campaign.py",
       "source_sha256": "03c33a002984608e54ff99b4580ab7b152fffe766f0ecb86a51de4a03c5d10a7",
-      "published_sha256": "28e190f1ceea42e33c42fce76f8c4842f7ca6e0460beee0d342ef0592f70e446",
+      "published_sha256": "6e89d54b3534e727220321dc8273a946dae7f0001874cef010568c183c25c591",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -5163,7 +5163,7 @@
     {
       "path": "scripts/run_deepseek_terminal.py",
       "source_sha256": "542deb64c752a655e06b17d691a62b4438f61c92cf2b078dd26789d71985f9a2",
-      "published_sha256": "8d03a63fb08acd0b9b89bec57cfa6c818d585e2be97f6bce95b6c4e789274380",
+      "published_sha256": "5fbb7ce15f727c5cd2f9f6193380568ae0b7cd6c70aaf2b52b8bb3a594477d62",
       "release_edits": [
         {
           "category": "deployment-placeholder",
@@ -5190,7 +5190,7 @@
     {
       "path": "scripts/run_deepseek_terminal_campaign.py",
       "source_sha256": "9d6f045bb0b846bc3c394df5b49b58acbc4bc9ddc48fd4b100f36bec31c7c311",
-      "published_sha256": "850635ebb0f1aaae2c5f9f08b72b4099d5a66640efc5e448c7988b01ad18d83b",
+      "published_sha256": "fa70f89f436812fc485f1e2eea7041f9e9753d5e4f080c35614a19754aff9e18",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -5306,7 +5306,7 @@
     {
       "path": "scripts/run_industrial_capability_baselines.py",
       "source_sha256": "30cde132cc186d0e63c175494240e616a16a9ddfb6e14bd42cf95d15fc06037c",
-      "published_sha256": "fb852fd685e87d073005e0043a6cd0f7c449a06deef06abc20f9ddd5a5f9cc1c",
+      "published_sha256": "9baf0979bc0378af57c3783d6bb4491998ed8111b39b214a0bfc842e16060378",
       "release_edits": [
         {
           "category": "deployment-placeholder",
@@ -5349,7 +5349,7 @@
     {
       "path": "scripts/run_industrial_efficiency_rsi.py",
       "source_sha256": "cea388fc6da5323abc2b37c7e2e4fe08313d586abf1825db0bf310b14caac7b1",
-      "published_sha256": "9f81cfe9beb2dd610c646743617a05639f58d2dfc5d860bab1778d2d42bbcd52",
+      "published_sha256": "60a289c6beb0f3f96600c3038f75f48101ed650b3788e2222397626b8d548258",
       "release_edits": [
         {
           "category": "deployment-placeholder"
@@ -5368,7 +5368,7 @@
     {
       "path": "scripts/run_industrial_train_rsi.py",
       "source_sha256": "26af8334df3d77dae042085d1306ac76d885fdc33a98461b32003bee77312d4b",
-      "published_sha256": "aa8d7562416afd07315063cf5b46423aeea05803664268e5fd289cc9a9dacf64",
+      "published_sha256": "352f7716f3a8433be974e3f86db837dc7fc5e9c577cbfe2e08a468fffad777a3",
       "release_edits": [
         {
           "category": "deployment-placeholder",
@@ -5434,7 +5434,7 @@
     {
       "path": "scripts/run_searchqa_residual_meta_campaign.py",
       "source_sha256": "3fdb8af8a74a6e6a4126fbead6a6e3a4b0360f18f53d73abd876ccca5d705700",
-      "published_sha256": "dfe408840eebe018863917022b03072818fac7d5b92acc6c42febda643ffc060",
+      "published_sha256": "140c4eae16cdebc869ef23c61f8751abe44e85bda7dfa96deb97ecb109010cd4",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests.",
         "2026-11-26 repository-local source provenance; remove the cross-project repository identity requirement."
@@ -5638,7 +5638,7 @@
     {
       "path": "scripts/serve_terminal_bench_model.py",
       "source_sha256": "43bd960ba76ff99bf0c2531daae87302910137a627c1223f77bb6274f62a342d",
-      "published_sha256": "05367abe1c17da2158ef1e065535b1267d8c9ac7c12110bb2b764a3f167276db",
+      "published_sha256": "dc85b1ad22f7b36d032e66ab80e24616f7ee6f93ac4cf14a797e3de47cfd0198",
       "release_edits": [
         {
           "category": "deployment-placeholder",
@@ -5979,13 +5979,13 @@
     {
       "path": "tests/sar_v2.test.mjs",
       "source_sha256": "73d32f77de10b0f523928dd0a86da846adec1fdec825e7a3fb06c45849d3c737",
-      "published_sha256": "73d32f77de10b0f523928dd0a86da846adec1fdec825e7a3fb06c45849d3c737",
+      "published_sha256": "f628fe74e3fd7243496f7bd555a2ca9391df6cbdac139e12395c20ed3958ee7e",
       "release_edits": []
     },
     {
       "path": "tests/test_aime_202060.py",
       "source_sha256": "da4fe371564bcc31da00ea0b3b1ae0042e6f6b5c463e6cd5352f559751fe6c67",
-      "published_sha256": "82c7028293afce01deac3798c9fec91e690cb2a3321930f4c24850d0ed93369e",
+      "published_sha256": "82521feb58b94ea0820629d4b708235c0b4e67aafa06f46fd79f3ed8a88b1b0a",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -6017,7 +6017,7 @@
     {
       "path": "tests/test_benchmark_partition.py",
       "source_sha256": "f5c46f660cbfe8859ab53594a8ccf5d95b548c65a5187acb01f99451277e7ce3",
-      "published_sha256": "add694d7ab3836ff47445834e93601d71e99af17f385fdae51c5054dba3f0f0a",
+      "published_sha256": "887e7296d0e3fa1caeab017d72eb7095b2a40add2313fb718f8f935bce2af179",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -6197,7 +6197,7 @@
     {
       "path": "tests/test_deployment_token_accounting.py",
       "source_sha256": "1bb0ce32ed766d958e5bad7d9ea4f93a4b59f9fc8336eedbfd5429970c45c912",
-      "published_sha256": "1de3330112b7ad58376931a659da77ce775ab628bcab61b66e434d3001fe5bb0",
+      "published_sha256": "ac6849e3466744285ca92431b3433ad386802dd9964824408c5940bff425f559",
       "release_edits": [
         "2026-11-03 public Python namespace migration to harnessmm; preserve historical protocol identifiers and original source digests."
       ],
@@ -6411,7 +6411,7 @@
     {
       "path": "tests/humaneval_reference_author.test.mjs",
       "source_sha256": "94620040060e3d00348a8bda5075e44863c7dbd61e908ef6b4f82d0669cba945",
-      "published_sha256": "94620040060e3d00348a8bda5075e44863c7dbd61e908ef6b4f82d0669cba945",
+      "published_sha256": "2fc7b810ce2258e9a92674b90ec28f2014909d984ef4da82397a3be4d43911a9",
       "release_edits": [
         "2026-11-03 addition; archived module origins recorded in reproduction/humaneval_v23/SOURCE_MANIFEST.json"
       ]
@@ -6566,14 +6566,14 @@
       "path": "harnessmm/source_provenance.py",
       "source_kind": "release-authored",
       "source_sha256": "b47d67a0c1b33a16efedd6f8e66e3334da4de05909468fd869ec720df3ac5297",
-      "published_sha256": "b47d67a0c1b33a16efedd6f8e66e3334da4de05909468fd869ec720df3ac5297",
+      "published_sha256": "fca4acf198f4420fcfd0c11e3298c3d0dd47f62a140db723942def0d5dc3aee3",
       "release_edits": []
     },
     {
       "path": "tests/test_source_provenance.py",
       "source_kind": "release-authored",
       "source_sha256": "731275b352ea55feae9e3461ea540e3ca12932da8873ac66d9e565aadede276e",
-      "published_sha256": "731275b352ea55feae9e3461ea540e3ca12932da8873ac66d9e565aadede276e",
+      "published_sha256": "674433bf676abcb2399fe3eff055df7cab12557f123e557ee37a83681e0ce0fd",
       "release_edits": []
     }
   ],
@@ -6636,6 +6636,39 @@
         "scripts/run_searchqa_residual_meta_campaign.py"
       ],
       "new_source_files": [
+        "harnessmm/source_provenance.py",
+        "tests/test_source_provenance.py"
+      ]
+    },
+    {
+      "date": "2026-12-05",
+      "description": "Independent audit remediation: re-sign published hashes after fail-closed integrity and provenance fixes; historical experiments unchanged",
+      "changed_extracted_files": [
+        "integrations/deepseek_harness/bridge_plugin.mjs",
+        "integrations/deepseek_harness/sar_admission.mjs",
+        "integrations/deepseek_harness/sar_v2.mjs",
+        "harnessmm/evaluation/deployment_token_accounting.py",
+        "harnessmm/harness/benchmark_partition.py",
+        "scripts/advance_deepseek_gaia2_common_parent.py",
+        "scripts/run_aime_202060.py",
+        "scripts/run_chisel_component_quality.py",
+        "scripts/run_chisel_four_method_test.py",
+        "scripts/run_chisel_repair_alfworld.py",
+        "scripts/run_codex_terminal_bank_campaign.py",
+        "scripts/run_deepseek_gaia2.py",
+        "scripts/run_deepseek_gaia2_campaign.py",
+        "scripts/run_deepseek_terminal.py",
+        "scripts/run_deepseek_terminal_campaign.py",
+        "scripts/run_industrial_capability_baselines.py",
+        "scripts/run_industrial_efficiency_rsi.py",
+        "scripts/run_industrial_train_rsi.py",
+        "scripts/run_searchqa_residual_meta_campaign.py",
+        "scripts/serve_terminal_bench_model.py",
+        "tests/sar_v2.test.mjs",
+        "tests/test_aime_202060.py",
+        "tests/test_benchmark_partition.py",
+        "tests/test_deployment_token_accounting.py",
+        "tests/humaneval_reference_author.test.mjs",
         "harnessmm/source_provenance.py",
         "tests/test_source_provenance.py"
       ]
