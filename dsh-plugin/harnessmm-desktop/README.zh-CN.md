@@ -57,7 +57,7 @@ thinking 块，所以这个注记会被接受，并在之后的历史里原样�
           enabled: true
           provider: ''                # '' = 复用边界请求自己的路由
           model: ''                   # '' = 复用边界请求自己的模型
-          maxTokens: 1024             # 推理模型要先思考再给标签
+          maxTokens: 512              # 推理模型要先思考再给标签
           timeoutMs: 20000
         shellTools: []                # [] = 从工具目录里自动识别 bash/pwsh
         planSection: true             # 注入 CHISEL_PLAN 声明段落

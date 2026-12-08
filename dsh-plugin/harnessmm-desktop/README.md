@@ -79,7 +79,7 @@ Edit the row in the profile patch layer:
           enabled: true
           provider: ''                # '' = the boundary request's own route
           model: ''                   # '' = the boundary request's own model
-          maxTokens: 1024             # reasoning models think before the label
+          maxTokens: 512              # reasoning models think before the label
           timeoutMs: 20000
         shellTools: []                # [] = auto-detect bash/pwsh from the catalog
         planSection: true             # inject the CHISEL_PLAN authoring section

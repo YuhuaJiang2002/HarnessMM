@@ -1,6 +1,6 @@
 {
   "name": "dsh-harnessmm",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "HarnessMM for the DeepSeek Harness desktop app — guarded decision reuse over the native tool surface: CHISEL action banks authored once, receipt-local guards, and certified native substitution of the slow reasoning callback.",
   "type": "module",
   "main": "lib/index.js",
