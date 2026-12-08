@@ -20,6 +20,14 @@ PROJECT_LINK = re.compile(
     r"(?:YuhuaJiang2002/(?:HarnessMM(?:-R)?|HarnessMinusMinus|PhiAgent(?:-0)?)"
     r"|microsoft/HarnessMinusMinus|jlon/pi-harnessmm|DSH-Extensions-list/dsh-harnessmm)(?=[/.@\s\"'):#]|$)"
 )
+# The authors' repository and Microsoft's release repository are the two
+# official homes of the same project. Referring from the hosted copy to its
+# official mirror is attribution, not a dependency on another checkout; sibling
+# checkouts such as HarnessMinusMinus, PhiAgent, pi-harnessmm or dsh-harnessmm
+# stay rejected.
+OFFICIAL_HOMES = {
+    "YuhuaJiang2002/HarnessMM": {"microsoft/HarnessMinusMinus"},
+}
 
 
 def git(root: Path, *arguments: str) -> str | None:
@@ -58,6 +66,7 @@ def check(root: Path) -> tuple[list[str], int]:
     source = files(root)
     repository = re.search(r'^Repository\s*=\s*"([^"]+)"', (root / "pyproject.toml").read_text(), re.MULTILINE)[1]
     identity = repository.removeprefix("https://github.com/")
+    official_homes = {identity} | OFFICIAL_HOMES.get(identity, set())
     for line in (git(root, "ls-files", "--stage") or "").splitlines():
         if line.startswith("160000 "):
             errors.append(f"{line.split(chr(9))[-1]}: Git submodule")
@@ -76,7 +85,7 @@ def check(root: Path) -> tuple[list[str], int]:
         if path.name != "NOTICE" and "tests" not in path.parts:
             for match in PROJECT_LINK.finditer(text):
                 linked = re.split(r"github\.com[:/]", match[0], maxsplit=1)[-1]
-                if linked != identity:
+                if linked not in official_homes:
                     errors.append(f"{name}: points to another project: {linked}")
         if path.suffix == ".py":
             tree = ast.parse(text, filename=name)
