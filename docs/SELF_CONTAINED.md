@@ -16,6 +16,9 @@ python reproduction/run_all.py
 
 The source check rejects missing project imports, links to another project
 checkout, Git submodules, external symlinks and machine-local npm dependencies.
+The authors' repository and Microsoft's release repository are the two official
+homes of the project: a reference from the hosted copy to its official mirror is
+attribution, while links to any other project-family checkout remain rejected.
 GitHub Actions runs the check and Pi reference comparison on each change.
 The Pi parity command locates its reference modules relative to the script;
 it also works when invoked from outside the checkout.
