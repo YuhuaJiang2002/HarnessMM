@@ -38,7 +38,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-CAMPAIGN_ROOT = Path("/opt/phiagent/work/deepseek-harness/20260929-v1")
+CAMPAIGN_ROOT_TEXT = "/opt/phiagent/work/deepseek-harness/20260929-v1"
+CAMPAIGN_ROOT = Path(CAMPAIGN_ROOT_TEXT)
 DATA0_ROOT = Path("/path/to/data/phiagent/work/deepseek-harness")
 AUTHORIZED_HOST = "harnessmm-api-worker"
 MODEL = "deepseek-flash"

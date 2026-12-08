@@ -4,7 +4,13 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    try:
+        from scripts._fcntl_compat import fcntl
+    except ModuleNotFoundError:
+        from _fcntl_compat import fcntl
 import json
 import os
 from pathlib import Path

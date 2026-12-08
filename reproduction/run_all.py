@@ -7,10 +7,13 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from harnessmm.release_integrity import published_sha256
+
 manifest = json.loads((ROOT / "reproduction/CASES.json").read_text())
 for item in manifest["files"]:
     path = ROOT / item["path"]
-    if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
+    if published_sha256(path) != item["sha256"]:
         raise SystemExit(f"Case file digest mismatch: {item['path']}")
 if shutil.which("node") is None:
     raise SystemExit("Install Node.js 22 or later and add node to PATH for the offline checks.")

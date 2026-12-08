@@ -22,6 +22,7 @@ import traceback
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts import run_chisel_efficiency_validation as validation  # noqa: E402
+from harnessmm import source_provenance  # noqa: E402
 
 common, native, core, training = (
     validation.common, validation.native, validation.core, validation.training)
@@ -38,7 +39,11 @@ EXTRA_SOURCES = (
 
 
 def source_names():
-    return tuple(dict.fromkeys((*core.SOURCE_FILES, *EXTRA_SOURCES)))
+    base = (*core.SOURCE_FILES, *EXTRA_SOURCES)
+    return tuple(dict.fromkeys((
+        *base,
+        *source_provenance.python_dependency_closure(ROOT, base),
+    )))
 
 
 def check_template(config):

@@ -17,6 +17,8 @@
   <a href="https://arxiv.org/pdf/2610.32813"><img src="https://img.shields.io/badge/PDF-Download-B31B1B" alt="Download paper PDF"></a>
 </p>
 
+HarnessMinusMinus is also hosted by Microsoft at [microsoft/HarnessMinusMinus](https://github.com/microsoft/HarnessMinusMinus), where you can find the project code and documentation.
+
 HarnessMinusMinus (HarnessMM) uses recursive self-improvement (RSI) to **reduce the tokens**
 an agent harness needs for a target task or task family while
 **preserving task performance**. It can **start from a simple harness** that calls

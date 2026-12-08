@@ -17,9 +17,9 @@ import { Type } from "typebox";
 import { parseBank, type Bank, type BankState, type PublicResult, type ToolContract } from "../src/bank.ts";
 import { BankContractError, planInstruction, validateCotJev, type Policy } from "../src/policy.ts";
 import { SubstitutionController, type ControllerEvent } from "../src/controller.ts";
-import type { TrainPriors } from "../src/admission.ts";
+import { validateTrainPriors, type TrainPriors } from "../src/admission.ts";
 import { compactMessages, projectionBinding, slowTokensOf, toAuthoringMessage, userRequests, type PiMessage } from "../src/pi-messages.ts";
-import { modelReceiptText, receiptText, runTerminal, type TerminalReceipt } from "../src/terminal.ts";
+import { decodeNativeReceipt, modelReceiptText, receiptText, runTerminal, type TerminalReceipt } from "../src/terminal.ts";
 
 const LEDGER = "harnessmm-ledger";
 
@@ -50,7 +50,7 @@ function loadPriors(): TrainPriors | null {
   const raw = process.env.HARNESSMM_TRAIN_PRIORS;
   if (!raw) return null;
   const parsed = JSON.parse(raw) as TrainPriors;
-  return parsed?.phase === "train" ? parsed : null;
+  return validateTrainPriors(parsed);
 }
 
 export default function harnessmm(pi: ExtensionAPI) {
@@ -267,17 +267,7 @@ export default function harnessmm(pi: ExtensionAPI) {
 /** Dispatch one admitted action through the registered `terminal` tool. */
 async function callNative(ctx: ExtensionToolContext, args: { command: string; cwd?: string; timeout_sec?: number }, signal?: AbortSignal): Promise<TerminalReceipt> {
   const outcome = await ctx.executeTool("terminal", args, { signal });
-  const text = outcome.result.content
-    .filter((part): part is { type: "text"; text: string } => part.type === "text")
-    .map(part => part.text)
-    .join("\n");
-  try {
-    const parsed = JSON.parse(text) as TerminalReceipt;
-    if (typeof parsed.return_code === "number" && typeof parsed.stdout === "string") return parsed;
-  } catch {
-    /* fall through to an unreadable receipt */
-  }
-  return { return_code: outcome.isError ? 1 : 0, stdout: text, stderr: outcome.isError ? text : null };
+  return decodeNativeReceipt(outcome);
 }
 
 /** The id of the tool call that preceded the authoring turn, if any. */

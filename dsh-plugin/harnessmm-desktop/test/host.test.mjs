@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { apply, Config } from '../lib/index.js';
+import { apply, Config, oneTokenSelection } from '../lib/index.js';
 import { nativeCallId, hashJson, parseBank } from '../lib/controller.mjs';
 
 const TOOLS = [
@@ -516,7 +516,7 @@ test('Config accepts the shipped defaults and rejects out-of-range policy number
   assert.equal(resolve(resolved.policy.maximum_candidates), 16);
   assert.equal(resolve(resolved.policy.maximum_fast_steps), 8);
   assert.equal(resolve(resolved.policy.maximum_public_bytes), 65536);
-  assert.equal(resolve(resolved.selector.maxTokens), 1024);
+  assert.equal(resolve(resolved.selector.maxTokens), 512);
 
   const switchedOn = Config({ policy: { enabled: true, maximum_candidates: 4 } });
   assert.equal(resolve(switchedOn.policy.enabled), true);
@@ -761,7 +761,7 @@ test('the selector reuses the boundary route and inherits its reasoning level', 
   assert.equal(asked[0].provider, 'qwen-token-plan-cn', 'the selector rides the boundary route');
   assert.equal(asked[0].model, 'deepseek-v4.1-flash');
   assert.equal(asked[0].reasoningEffort, 'max', 'a thinking-only route must receive a reasoning control');
-  assert.equal(asked[0].maxTokens, 1024);
+  assert.equal(asked[0].maxTokens, 512);
   assert.equal(asked[0].messages[0].role, 'system');
 
   const call = issued.find(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call').block;
@@ -799,6 +799,57 @@ test('a disabled selector hands a multi-candidate step back to the slow actor', 
   assert.equal(selectorCalls, 0, 'a switched-off selector must not spend a model call');
   const abstain = readsReceipts(receipts).find(entry => entry.type === 'selector-abstain');
   assert.equal(abstain.reason, 'selector-disabled');
+});
+
+test('selector retries retain every metered attempt and always cap output', async () => {
+  const requested = [];
+  let calls = 0;
+  const llm = {
+    stream: async function* request(shape) {
+      requested.push(shape);
+      calls += 1;
+      if (calls === 1) {
+        yield { type: 'usage', usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } };
+        yield { type: 'finish', reason: { kind: 'error', failure: { code: 'metered' } } };
+        return;
+      }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: 'A' } };
+      yield { type: 'usage', usage: { inputTokens: 7, outputTokens: 4, totalTokens: 11 } };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+  const ctx = { get: service => (service === 'llm' ? llm : undefined) };
+  const result = await oneTokenSelection(
+    ctx,
+    { maxTokens: 512, timeoutMs: 1000 },
+    { objective: ['task'], candidates: [CAND] },
+    { provider: 'synthetic', model: 'selector' },
+  );
+  assert.equal(result.label, 'A');
+  assert.equal(result.usage.totalTokens, 18);
+  assert.equal(result.usage.status, 'KNOWN');
+  assert.equal(requested.length, 2);
+  assert.ok(requested.every(shape => shape.maxTokens === 512));
+});
+
+test('a selector stream that throws after usage retains that billable attempt', async () => {
+  const llm = {
+    stream: async function* request() {
+      yield { type: 'usage', usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } };
+      throw new Error('stream failed after usage');
+    },
+  };
+  const ctx = { get: service => (service === 'llm' ? llm : undefined) };
+  const result = await oneTokenSelection(
+    ctx,
+    { maxTokens: 512, timeoutMs: 1000 },
+    { objective: ['task'], candidates: [CAND] },
+    { provider: 'synthetic', model: 'selector' },
+  );
+  assert.equal(result.label, '?');
+  assert.equal(result.usage.totalTokens, 14);
+  assert.equal(result.usage.status, 'KNOWN');
+  assert.equal(result.attempts.every(attempt => attempt.usage.status === 'KNOWN'), true);
 });
 
 async function collect(iterable) {

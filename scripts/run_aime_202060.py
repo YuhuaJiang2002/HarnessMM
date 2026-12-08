@@ -53,7 +53,7 @@ class ResplitStudy(aime.Study):
         row["split"] = split
         row["system_prompt_sha256"] = hashlib.sha256(skill.encode()).hexdigest()
         base.write(destination, row)
-        self.records.append(str(destination.relative_to(self.root)))
+        self.records.append(destination.relative_to(self.root).as_posix())
         base.write(self.root / "RECORD_INDEX.json", self.records)
         base.write(self.root / "PROGRESS.json", {
             "at_utc": base.now(), "phase": self.config["mode"], "last_split": split,
@@ -378,7 +378,7 @@ def package_versions(distributions):
     for distribution in distributions:
         path = Path(str(getattr(distribution, "_path", "")))
         if path.name.startswith("._"):
-            ignored.append(str(path))
+            ignored.append(path.as_posix())
             continue
         name = distribution.metadata["Name"]
         if name:

@@ -73,3 +73,28 @@ test("a projected turn still parses to no bank, so nothing re-executes", () => {
   const { messages } = compactMessages([authoring]);
   assert.equal(parseBank(toAuthoringMessage(messages[0] as never), policy, [tool]), null);
 });
+
+test("v8/v10 reasoning-authored banks are removed without changing native calls", () => {
+  const reasoning = {
+    role: "assistant",
+    content: [
+      {
+        type: "thinking",
+        thinking: '<CHISEL_PLAN>{"candidates":[]}</CHISEL_PLAN>keep this reasoning',
+      },
+      {
+        type: "toolCall",
+        id: "call-thinking",
+        name: "terminal",
+        arguments: { command: "pwd" },
+      },
+    ],
+  };
+  const { messages, replacements } = compactMessages([reasoning]);
+  const compacted = messages[0] as any;
+  assert.equal(replacements, 1);
+  assert.equal(JSON.stringify(compacted).includes("<CHISEL_PLAN>"), false);
+  assert.equal(compacted.content[0].thinking, "keep this reasoning");
+  assert.deepEqual(compacted.content[1], reasoning.content[1]);
+  assert.equal(projectionBinding(reasoning, compacted).nativeActionsPreserved, true);
+});

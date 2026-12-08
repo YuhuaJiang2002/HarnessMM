@@ -15,7 +15,13 @@ import argparse
 import ast
 from copy import deepcopy
 import asyncio
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    try:
+        from scripts._fcntl_compat import fcntl
+    except ModuleNotFoundError:
+        from _fcntl_compat import fcntl
 import hashlib
 import importlib.metadata
 import json

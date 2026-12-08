@@ -124,19 +124,95 @@ def build_skill_prompt(skill_content: str) -> str:
 
 
 def usage_fields(response: Mapping[str, Any]) -> tuple[int, int, int]:
-    usage = response.get("usage") or {}
+    parsed = parse_usage(response)
+    if parsed.status != "KNOWN":
+        message = f"actor token usage is {parsed.status}" + (
+            f": {parsed.issue}" if parsed.issue else ""
+        )
+        if parsed.issue == "total does not equal input plus output":
+            # Preserve the original arithmetic-error contract (RuntimeError).
+            raise RuntimeError(message)
+        raise ValueError(message)
+    return parsed.input_tokens, parsed.output_tokens, parsed.total_tokens
+
+
+@dataclass(frozen=True)
+class UsageAccounting:
+    """One usage record with its completeness and validity preserved."""
+
+    status: str
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+    issue: str | None = None
+
+
+def _strict_token(value: Any) -> int | None:
+    if type(value) is not int or value < 0:
+        raise ValueError("token counts must be non-negative integers")
+    return value
+
+
+def parse_usage(response: Mapping[str, Any]) -> UsageAccounting:
+    """Classify usage without ever turning absent evidence into zero.
+
+    KNOWN means all three additive counters are present, integral, and
+    arithmetically consistent. PARTIAL preserves the counters that are present.
+    UNKNOWN means usage was omitted. INVALID means a present counter is
+    malformed, contradictory, or ambiguous. UNPRICED is reserved for cost
+    adapters that have complete tokens but no applicable price.
+    """
+
+    if not isinstance(response, Mapping):
+        return UsageAccounting("INVALID", None, None, None, "response is not an object")
+    if "usage" not in response or response.get("usage") is None:
+        return UsageAccounting("UNKNOWN", None, None, None, "usage is absent")
+    usage = response["usage"]
     if not isinstance(usage, Mapping):
-        raise TypeError("actor response usage must be an object")
-    actor_input = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
-    actor_output = int(
-        usage.get("completion_tokens") or usage.get("output_tokens") or 0
+        return UsageAccounting("INVALID", None, None, None, "usage is not an object")
+    if not usage:
+        return UsageAccounting("UNKNOWN", None, None, None, "usage is empty")
+
+    input_keys = [key for key in ("prompt_tokens", "input_tokens") if key in usage]
+    output_keys = [
+        key for key in ("completion_tokens", "output_tokens") if key in usage
+    ]
+    try:
+        input_values = {_strict_token(usage[key]) for key in input_keys}
+        output_values = {_strict_token(usage[key]) for key in output_keys}
+        total = (
+            _strict_token(usage["total_tokens"]) if "total_tokens" in usage else None
+        )
+    except ValueError as error:
+        return UsageAccounting("INVALID", None, None, None, str(error))
+    if len(input_values) > 1 or len(output_values) > 1:
+        return UsageAccounting(
+            "INVALID",
+            None,
+            None,
+            None,
+            "conflicting synonym token counters",
+        )
+    input_tokens = next(iter(input_values)) if input_values else None
+    output_tokens = next(iter(output_values)) if output_values else None
+    if total is not None and input_tokens is not None and output_tokens is not None:
+        if total != input_tokens + output_tokens:
+            return UsageAccounting(
+                "INVALID",
+                None,
+                None,
+                None,
+                "total does not equal input plus output",
+            )
+    if input_tokens is not None and output_tokens is not None and total is not None:
+        return UsageAccounting("KNOWN", input_tokens, output_tokens, total)
+    return UsageAccounting(
+        "PARTIAL",
+        input_tokens,
+        output_tokens,
+        total,
+        "one or more additive token counters are absent",
     )
-    actor_total = int(usage.get("total_tokens") or 0) or actor_input + actor_output
-    if min(actor_input, actor_output, actor_total) < 0:
-        raise ValueError("actor token usage cannot be negative")
-    if actor_total != actor_input + actor_output:
-        raise RuntimeError("actor total token usage is not input plus output")
-    return actor_input, actor_output, actor_total
 
 
 def assistant_content(response: Mapping[str, Any]) -> str:
@@ -271,7 +347,7 @@ class ActorCallRecorder(AbstractContextManager["ActorCallRecorder"]):
             raise RuntimeError("actor recorder is not installed")
         if self._episode_dir is not None:
             raise RuntimeError("previous actor episode was not finalized")
-        safe_id = str(task_id).replace("/", "_").replace("\\", "_")
+        safe_id = str(task_id).replace("/", "_").replace("\\", "_").replace(":", "_")
         self._episode_dir = output_dir.expanduser().resolve() / safe_id
         self._episode_dir.mkdir(parents=True, exist_ok=False)
         self._index = 0
@@ -447,7 +523,7 @@ def extract_alfworld_task_text(
     if not trajectory.is_file():
         return None
     value = json.loads(trajectory.read_text(encoding="utf-8"))
-    annotations = ((value.get("turk_annotations") or {}).get("anns") or [])
+    annotations = (value.get("turk_annotations") or {}).get("anns") or []
     for annotation in annotations:
         text = str((annotation or {}).get("task_desc") or "").strip()
         if text:
@@ -495,9 +571,9 @@ def account_actor_episode(
     if not calls:
         raise ValueError("actor episode contains no recorded calls")
     sums = {
-        "actor_input_tokens": 0,
-        "actor_output_tokens": 0,
-        "actor_total_tokens": 0,
+        "known_actor_input_tokens": 0,
+        "known_actor_output_tokens": 0,
+        "known_actor_total_tokens": 0,
         "base_system_tokens": 0,
         "task_tokens": 0,
         "active_skill_tokens": 0,
@@ -511,11 +587,17 @@ def account_actor_episode(
     call_rows = []
     total_task_occurrences = 0
     total_history_matches = 0
+    usage_statuses = []
     for call_offset, call in enumerate(calls):
-        actor_input, actor_output, actor_total = usage_fields(call.response)
-        sums["actor_input_tokens"] += actor_input
-        sums["actor_output_tokens"] += actor_output
-        sums["actor_total_tokens"] += actor_total
+        usage = parse_usage(call.response)
+        usage_statuses.append(usage.status)
+        if usage.input_tokens is not None:
+            sums["known_actor_input_tokens"] += usage.input_tokens
+        if usage.output_tokens is not None:
+            sums["known_actor_output_tokens"] += usage.output_tokens
+        if usage.total_tokens is not None:
+            sums["known_actor_total_tokens"] += usage.total_tokens
+        actor_input = usage.input_tokens
         messages = call.request.get("messages") or []
         if not isinstance(messages, list):
             raise TypeError("actor request messages must be a list")
@@ -562,22 +644,25 @@ def account_actor_episode(
                 ),
             )
         attributed = sum(per_call.values())
-        if attributed > actor_input:
+        if actor_input is not None and attributed > actor_input:
             raise RuntimeError(
                 "decomposed actor content exceeds authoritative API input tokens"
             )
-        unknown = actor_input - attributed
+        unknown = actor_input - attributed if actor_input is not None else None
         for key, value in per_call.items():
             sums[key] += int(value)
-        sums["unknown_tokens"] += unknown
+        if unknown is not None:
+            sums["unknown_tokens"] += unknown
         call_rows.append(
             {
                 "call_index": call.index,
                 "actor_input_tokens": actor_input,
-                "actor_output_tokens": actor_output,
-                "actor_total_tokens": actor_total,
+                "actor_output_tokens": usage.output_tokens,
+                "actor_total_tokens": usage.total_tokens,
                 **per_call,
                 "unknown_tokens": unknown,
+                "usage_status": usage.status,
+                "usage_issue": usage.issue,
                 "elapsed_seconds": call.elapsed_seconds,
                 "request_path": str(call.request_path),
                 "response_path": str(call.response_path),
@@ -606,8 +691,30 @@ def account_actor_episode(
         if task_text is not None
         else "exact_api_totals_exact_tokenizer_content_task_unknown"
     )
+    if any(value == "INVALID" for value in usage_statuses):
+        usage_status = "INVALID"
+    elif any(value in {"UNKNOWN", "PARTIAL", "UNPRICED"} for value in usage_statuses):
+        usage_status = "UNKNOWN" if "UNKNOWN" in usage_statuses else "PARTIAL"
+    else:
+        usage_status = "KNOWN"
+    totals_known = usage_status == "KNOWN"
     return {
         **sums,
+        "actor_input_tokens": (
+            sums["known_actor_input_tokens"] if totals_known else None
+        ),
+        "actor_output_tokens": (
+            sums["known_actor_output_tokens"] if totals_known else None
+        ),
+        "actor_total_tokens": (
+            sums["known_actor_total_tokens"] if totals_known else None
+        ),
+        "usage_status": usage_status,
+        "unknown_tokens": sums["unknown_tokens"] if totals_known else None,
+        "unknown_usage_calls": sum(
+            value in {"UNKNOWN", "PARTIAL", "UNPRICED", "INVALID"}
+            for value in usage_statuses
+        ),
         **dict(static_artifact),
         "static_harness_tokens": static_harness_tokens,
         "effective_agent_hash": canonical_hash(effective_payload),

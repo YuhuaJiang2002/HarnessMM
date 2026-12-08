@@ -19,7 +19,13 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from copy import deepcopy
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    try:
+        from scripts._fcntl_compat import fcntl
+    except ModuleNotFoundError:
+        from _fcntl_compat import fcntl
 import hashlib
 import importlib.metadata
 import json
@@ -37,7 +43,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.run_deepseek_gaia2 import (  # noqa: E402
-    ARE_VERSION, CAMPAIGN_ROOT, KEY_FILE, MODEL, OFFICIAL_REVISION, PARTITION_SHA256,
+    ARE_VERSION, CAMPAIGN_ROOT_TEXT, KEY_FILE, MODEL, OFFICIAL_REVISION, PARTITION_SHA256,
     USAGE_FIELDS, GateError, add_usage, canonical_hash, file_hash, freeze_source,
     initial_public_task, load, owned_path, persist, provenance, require_remote,
     resource_inventory, sdk_output_limit, sdk_usage, utc_now, verify_hashes,
@@ -81,7 +87,7 @@ def native_config(config: dict) -> dict:
 
 def validate_config(config: dict) -> None:
     required = {
-        "schema": SCHEMA, "campaign_root": str(CAMPAIGN_ROOT),
+        "schema": SCHEMA, "campaign_root": CAMPAIGN_ROOT_TEXT,
         "model": MODEL, "official_revision": OFFICIAL_REVISION, "are_version": ARE_VERSION,
         "wire_api": "anthropic_messages", "partition_sha256": PARTITION_SHA256,
         "counts": {"train": 32, "validation": 32, "test": 96}, "split_seed": 20260928,
