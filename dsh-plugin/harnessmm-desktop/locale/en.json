@@ -1,6 +1,8 @@
 {
-  "name": "HarnessMM",
-  "description": "Guarded decision reuse over the native tool surface: the model authors one CHISEL action bank, each candidate carries a receipt-local guard, and a certified native substitution replaces the slow reasoning callback when a guard is already satisfied.",
+  "meta": {
+    "title": "HarnessMM",
+    "description": "Guarded decision reuse over the native tool surface: the model authors one CHISEL action bank, each candidate carries a receipt-local guard, and a certified native substitution replaces the slow reasoning callback when a guard is already satisfied."
+  },
   "config.policy.enabled": "Enable guarded decision reuse. Off by default: the controller only pays off once the plan section is injected and the model authors action banks.",
   "config.policy.maximum_candidates": "Maximum candidates in one authored action bank (1-16).",
   "config.policy.maximum_fast_steps": "Maximum substituted steps before the graph is exhausted and the slow actor must run again (1-16).",

@@ -57,7 +57,7 @@ thinking 块，所以这个注记会被接受，并在之后的历史里原样�
           enabled: true
           provider: ''                # '' = 复用边界请求自己的路由
           model: ''                   # '' = 复用边界请求自己的模型
-          maxTokens: 1024             # 推理模型要先思考再给标签
+          maxTokens: 512              # 推理模型要先思考再给标签
           timeoutMs: 20000
         shellTools: []                # [] = 从工具目录里自动识别 bash/pwsh
         planSection: true             # 注入 CHISEL_PLAN 声明段落
@@ -152,6 +152,14 @@ thinking 块，所以这个注记会被接受，并在之后的历史里原样�
 dsh plugin --profile desktop add /path/to/dsh-plugin/harnessmm-desktop
 ```
 
+安装过程会出现 pnpm 的 `[WARN] ... peerDependencies` 提示。这条对每个以这种方式安装的
+DSH 插件都会出现：profile 设了 `autoInstallPeers: false`，`@deepseek-ai/*` 由 DSH 安装
+目录本身解析，链接进来的目录不需要本地再装一份。不要按提示把依赖改成 `file:` ——
+`dsh plugin` 装的是 `link:`，改这里的代码会在下一次 profile 重组时重载；`file:` 会把
+目录快照进 profile 的虚拟存储。pnpm 的输出也不代表 DSH 侧的结果：装完请在 **插件** 页
+（或 `plugin_manager` 的 `list_plugins`）确认这一行已启用且 active。profile 里存的是
+绝对路径 `link:`，移动仓库位置后需要重装。
+
 patch 层是整块替换一行的 `config`，不做深合并。要改一个字段，就得把上面那份完整的
 `config` 块重述一遍。
 
@@ -162,7 +170,8 @@ patch 层是整块替换一行的 `config`，不做深合并。要改一个字�
 | `lib/controller.mjs` | 纯协议：动作库解析、receipt、守卫、准入、投影、派发校验 |
 | `lib/index.js` | 宿主插件：`systemPrompt` 段落、`llm/stream`、`tools/execute`、`tools/result`、收据 |
 | `cordis.patch.yml` | 覆盖在 profile 根上的 bundle 行 |
-| `locale/{en,zh}.json` | 配置字段的设置页文案 |
+| `locale/{en,zh}.json` | 插件管理器的展示元数据（`meta`）与配置字段的设置页文案 |
+| `icon.svg` | 插件管理器列表里的图标，以 `./icon` 导出 |
 | `test/*.test.mjs` | 协议测试，以及驱动 `lib/index.js` 的 fake-host 测试 |
 
 ## 收据
