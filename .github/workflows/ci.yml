@@ -8,6 +8,20 @@ permissions:
   contents: read
 
 jobs:
+  dsh-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Parse the desktop bundle manifest
+        run: node -e "require('./dsh-plugin/harnessmm-desktop/package.json')"
+      - name: Install the simulated host dependency
+        run: npm install --no-save --package-lock=false --ignore-scripts @deepseek-ai/schemastery@3.18.4
+      - name: Test the desktop plugin
+        run: node --test dsh-plugin/harnessmm-desktop/test/*.test.mjs
+
   test:
     runs-on: ubuntu-latest
     strategy:
