@@ -1,0 +1,19 @@
+{
+  "title": "Prepare a reading packet",
+  "steps": [
+    {
+      "ask": "Open TextEdit if it is not running. Leave any open documents unchanged.",
+      "expect": { "app": "com.apple.TextEdit" }
+    },
+    {
+      "ask": "In a new plain text document, write the reading list I gave you. Save it as Reading.txt in this session folder. Press ⇧⌘G in the Save dialog and enter the /tmp/ path above. Close only this new document.",
+      "expect": { "file": "Reading.txt" }
+    },
+    { "mkdir": "Packet" },
+    { "write": "Questions.md", "text": "# Reading notes\n\n## Main claim\n\n## Evidence\n\n## Open questions\n" },
+    {
+      "ask": "In the session folder, move Reading.txt and Questions.md into Packet.",
+      "expect": { "into": "Packet", "moved": ["Reading.txt", "Questions.md"] }
+    }
+  ]
+}

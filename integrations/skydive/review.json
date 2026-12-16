@@ -1,0 +1,15 @@
+{
+  "title": "Set up a review folder",
+  "steps": [
+    {
+      "ask": "In this Finder window, create a folder named Review. Stay in the parent folder.",
+      "expect": { "folder": "Review" }
+    },
+    { "write": "Agenda.txt", "text": "Review agenda\n\n1. Goals\n2. Open questions\n3. Decisions\n" },
+    { "write": "Notes.txt", "text": "Review notes\n\nDecisions\n\nNext steps\n" },
+    {
+      "ask": "Move Agenda.txt and Notes.txt into Review in this Finder window. Leave everything else in place.",
+      "expect": { "moved": ["Agenda.txt", "Notes.txt"], "into": "Review" }
+    }
+  ]
+}

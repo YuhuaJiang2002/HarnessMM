@@ -56,7 +56,7 @@ the baseline harness and raised success from **60.42% to 64.58%**. See the
 [technical report](https://arxiv.org/html/2610.32813v2#S5.SS4) and
 [MiniWoB++ comparison](#comparing-harnesses-on-web-tasks).
 
-[Static overview](docs/assets/readme/guarded-reuse.png) · [Run the guarded-reuse example](examples/guarded_reuse.mjs) · [See the coding results](#optimizing-existing-coding-harnesses-codex-and-deepseek-harness) · [Try the pi extension](pi-harnessmm/)
+[Static overview](docs/assets/readme/guarded-reuse.png) · [Run the guarded-reuse example](examples/guarded_reuse.mjs) · [See the coding results](#optimizing-existing-coding-harnesses-codex-and-deepseek-harness) · [Try the pi extension](pi-harnessmm/) · [Use Skydive on Mac](integrations/skydive/README.md)
 
 ## How it works
 
@@ -171,6 +171,20 @@ Both examples use local fixtures. The guarded-reuse example runs three actions
 through an in-memory dispatcher, prints a certificate for each substitution
 and returns control to the model when the plan ends.
 
+### Use Skydive on Mac
+
+Run the [Skydive companion](integrations/skydive/README.md) on macOS with
+Node.js 22+ and Apple's Command Line Tools.
+
+```sh
+node integrations/skydive/run.mjs
+```
+
+Ask Skydive in ChatGPT for Mac to follow the HarnessMM panel in the named
+Finder window, click **Check** after each step and stop on failure or
+completion. When Skydive creates the review folder, HarnessMM checks it and
+writes two templates. After Skydive moves them, HarnessMM verifies both files.
+
 ### Try it in pi
 
 With pi installed, run this from the root of the cloned repository:
@@ -200,6 +214,7 @@ python reproduction/run_all.py
 | `integrations/baseline_harness/` | Original screenshot-based decision boundary, literal action contract and baseline implementation index |
 | `integrations/codex_harness/` | Public exports for the existing official CLI runtime, native MCP/terminal bank adapters and RSI lifecycle |
 | `integrations/deepseek_harness/` | Native streaming bridge, action-bank contract, receipt guards, graph execution and certificates |
+| [`integrations/skydive/`](integrations/skydive/README.md) | macOS companion for Skydive with guarded Finder and TextEdit workflows |
 | [`pi-harnessmm/`](pi-harnessmm/) | Community pi extension by jlon, including its TypeScript source and tests |
 | `harnessmm/harness/` | Codex adapters, protected training/selection lifecycle, benchmark-specific controllers and RSI |
 | `harnessmm/learning/` | Residual fitting, cross-fitting, public-evidence contracts, routing and companion configuration methods |
@@ -221,7 +236,8 @@ It records the actual native receipt and the bypassed callback identifier.
 
 Browse the [harness integrations](integrations/README.md), including
 [Baseline harness](integrations/baseline_harness/README.md),
-[Codex Harness](integrations/codex_harness/README.md) and DeepSeek Harness.
+[Codex Harness](integrations/codex_harness/README.md), DeepSeek Harness and
+the [Skydive companion](integrations/skydive/README.md).
 The baseline package makes a fresh model decision at each screenshot boundary;
 the Codex package exports the existing native adapters without duplicating them.
 Run `python examples/harness_boundaries.py` for a synthetic callback example.

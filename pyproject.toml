@@ -32,6 +32,7 @@ namespaces = true
 "integrations" = ["README.md"]
 "integrations.codex_harness" = ["README.md"]
 "integrations.baseline_harness" = ["README.md"]
+"integrations.skydive" = ["*.mjs", "*.json", "*.swift", "README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

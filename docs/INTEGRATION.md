@@ -3,8 +3,12 @@
 The controller selects actions at the model-to-tool boundary. The host runs
 the benchmark loop and scores the result with its native evaluator.
 
-The [integration index](../integrations/README.md) lists the three harness
-entry points. Import `VisualBaseline` from `integrations.baseline_harness`
+The [integration index](../integrations/README.md) lists the available adapters.
+For Skydive in ChatGPT for Mac, use the [companion panel](../integrations/skydive/README.md).
+It checks local results after on-screen actions. The callback interfaces
+described here apply to hosts that expose model and tool calls.
+
+Import `VisualBaseline` from `integrations.baseline_harness`
 for a fresh screenshot decision, or import `NativeBankBoundary`,
 `TerminalBankProvider` and `CodexChiselController` from
 `integrations.codex_harness` for the existing Codex implementations.
